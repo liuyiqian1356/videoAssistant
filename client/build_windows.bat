@@ -46,7 +46,7 @@ if not "%BUILD_EXIT%"=="0" goto :fail
 copy /Y THIRD_PARTY_NOTICES.txt dist\THIRD_PARTY_NOTICES.txt >nul
 copy /Y vendor\ffmpeg\bin\ffmpeg-build-info.txt dist\ffmpeg-build-info.txt >nul
 copy /Y vendor\ffmpeg\bin\LICENSE.txt dist\FFmpeg-GPLv3-LICENSE.txt >nul
-python tools\verify_windows_bundle.py "dist\%APP_NAME%.exe" || goto :fail
+python -X utf8 tools\verify_windows_bundle.py "dist\%APP_NAME%.exe" || goto :fail
 copy /Y "dist\%APP_NAME%.exe" "dist\%APP_NAME%-%APP_VERSION%.exe" >nul || goto :fail
 
 echo.
