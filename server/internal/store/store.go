@@ -231,6 +231,7 @@ func (s *Store) Redeem(code, machineID string) (*Card, error) {
 			if c.MachineID != "" && c.MachineID != machineID {
 				return ErrBoundElsewhere
 			}
+			c.MachineID = machineID
 		case StatusUnused:
 			now := time.Now().UTC()
 			c.MachineID = machineID
@@ -246,6 +247,30 @@ func (s *Store) Redeem(code, machineID string) (*Card, error) {
 		return nil
 	})
 	return result, err
+}
+
+// RebindMachine changes an active card's device without resetting its term.
+func (s *Store) RebindMachine(code, oldID, newID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.withLock(func() error {
+		c, ok := s.d.Cards[code]
+		if !ok {
+			return ErrNotFound
+		}
+		refreshExpiry(c)
+		if c.Status == StatusRevoked {
+			return ErrRevoked
+		}
+		if c.Status == StatusExpired {
+			return ErrExpired
+		}
+		if c.Status != StatusActive || oldID == "" || c.MachineID != oldID {
+			return ErrBoundElsewhere
+		}
+		c.MachineID = newID
+		return nil
+	})
 }
 
 // Lookup returns the current card state by code, promoting it to "expired"

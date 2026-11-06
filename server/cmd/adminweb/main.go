@@ -68,6 +68,7 @@ func main() {
 	mux.HandleFunc("/admin/ai", a.ai)
 	mux.HandleFunc("/admin/generate", a.generate)
 	mux.HandleFunc("/admin/revoke", a.revoke)
+	mux.HandleFunc("/admin/rebind", a.rebind)
 	mux.HandleFunc("/admin/export.csv", a.export)
 	srv := &http.Server{Addr: addr, Handler: secureHeaders(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Printf("license admin listening on %s", addr)
@@ -232,6 +233,36 @@ func (a *app) revoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.render(w, r, http.StatusOK, "卡密已吊销，客户端下次联网校验后将失效", nil)
+}
+
+func (a *app) rebind(w http.ResponseWriter, r *http.Request) {
+	if !a.checkPost(w, r) {
+		return
+	}
+	code := strings.ToUpper(strings.TrimSpace(r.PostForm.Get("code")))
+	oldID := r.PostForm.Get("old_machine")
+	newID := strings.ToLower(strings.TrimSpace(r.PostForm.Get("new_machine")))
+	if len(code) < 8 || len(code) > 40 || len(newID) != 32 || newID == oldID {
+		a.render(w, r, http.StatusBadRequest, "请输入不同的 32 位机器码", nil)
+		return
+	}
+	if _, err := hex.DecodeString(newID); err != nil {
+		a.render(w, r, http.StatusBadRequest, "机器码格式错误", nil)
+		return
+	}
+	if err := a.store.RebindMachine(code, oldID, newID); err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			a.render(w, r, http.StatusNotFound, "卡密不存在", nil)
+		case errors.Is(err, store.ErrBoundElsewhere), errors.Is(err, store.ErrRevoked), errors.Is(err, store.ErrExpired):
+			a.render(w, r, http.StatusConflict, "卡密状态或绑定已变化，请刷新后重试", nil)
+		default:
+			log.Printf("rebind card: %v", err)
+			a.render(w, r, http.StatusInternalServerError, "换绑失败，请稍后重试", nil)
+		}
+		return
+	}
+	a.render(w, r, http.StatusOK, "机器码已更新，原到期时间保留。请在目标设备重新打开软件。", nil)
 }
 
 func (a *app) export(w http.ResponseWriter, r *http.Request) {

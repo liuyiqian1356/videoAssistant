@@ -33,21 +33,27 @@ def check_on_startup():
     if not token:
         return LicenseState(NEEDS_ACTIVATION)
 
-    machine_id = hwid.get_machine_id()
+    machine_id = hwid.get_machine_id(data)
+    matches_token = hwid.token_machine_id(token) == machine_id
     last_verify = data.get("last_verify_at", 0)
     from . import config
 
-    if _now() - last_verify < config.MIN_VERIFY_INTERVAL_SECONDS:
+    if matches_token and _now() - last_verify < config.MIN_VERIFY_INTERVAL_SECONDS:
+        if not data.get("device_fingerprint"):
+            hwid.remember_device(data)
+            if data.get("device_fingerprint"):
+                store.save(data)
         # Checked recently enough; trust the cached local state and skip
         # the network round trip on this launch.
         return LicenseState(OK, detail="cached")
 
-    result = client.verify(machine_id, token)
+    result = client.verify(machine_id, token) if matches_token else {"status": "invalid"}
     status = result.get("status")
 
     if status == "ok":
         data["token"] = result.get("token", token)
         data["last_verify_at"] = _now()
+        hwid.remember_device(data)
         store.save(data)
         return LicenseState(OK, detail="verified")
 
@@ -71,6 +77,7 @@ def check_on_startup():
             data["token"] = renewed.token
             data["last_verify_at"] = _now()
             data["status"] = "ok"
+            hwid.remember_device(data)
             store.save(data)
             return LicenseState(OK, detail="renewed")
 
@@ -85,7 +92,9 @@ def activate(card):
     outcome = client.redeem(card.strip(), machine_id)
     if not outcome.ok:
         return False, outcome.message
-    store.save({"card": card.strip().upper(), "token": outcome.token, "last_verify_at": _now(), "status": "ok"})
+    data = {"card": card.strip().upper(), "token": outcome.token, "last_verify_at": _now(), "status": "ok"}
+    hwid.remember_device(data)
+    store.save(data)
     return True, outcome.message
 
 

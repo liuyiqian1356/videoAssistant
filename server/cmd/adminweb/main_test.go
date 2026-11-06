@@ -69,6 +69,45 @@ func TestSafeCSVText(t *testing.T) {
 	}
 }
 
+func TestRebindPreservesLicenseTerm(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "licenses.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, err := st.Generate(store.Plan30Days, 1, "", randomCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldID := strings.Repeat("a", 32)
+	newID := strings.Repeat("b", 32)
+	before, err := st.Redeem(codes[0], oldID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{store: st, csrf: "test-csrf"}
+	form := url.Values{"csrf": {a.csrf}, "code": {codes[0]}, "old_machine": {oldID}, "new_machine": {newID}}
+	response := httptest.NewRecorder()
+	a.rebind(response, postForm("/admin/rebind", form))
+	if response.Code != http.StatusOK {
+		t.Fatalf("rebind: %d", response.Code)
+	}
+	after, err := st.Redeem(codes[0], newID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.MachineID != newID || !after.ActivatedAt.Equal(*before.ActivatedAt) || !after.ExpiresAt.Equal(*before.ExpiresAt) {
+		t.Fatal("rebind changed activation or expiry dates, or did not update the machine")
+	}
+	if _, err := st.Redeem(codes[0], oldID); err != store.ErrBoundElsewhere {
+		t.Fatalf("old machine still accepted: %v", err)
+	}
+	response = httptest.NewRecorder()
+	a.rebind(response, postForm("/admin/rebind", form))
+	if response.Code != http.StatusConflict {
+		t.Fatalf("stale rebind: %d", response.Code)
+	}
+}
+
 func postForm(path string, form url.Values) *http.Request {
 	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
