@@ -1,0 +1,90 @@
+// Package aiconfig stores administrator-managed AI credentials on the server only.
+package aiconfig
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+type Model struct {
+	Size     string `json:"size,omitempty"`
+	Enabled  bool   `json:"enabled"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	APIKey   string `json:"api_key,omitempty"`
+}
+type Config struct {
+	Text  Model `json:"text"`
+	Image Model `json:"image"`
+}
+
+func Path(db string) string { return filepath.Join(filepath.Dir(db), "ai-models.json") }
+func Load(path string) (Config, error) {
+	var c Config
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return Config{Text: Model{Provider: "deepseek"}, Image: Model{Provider: "volcengine"}}, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	err = json.Unmarshal(b, &c)
+	return c, err
+}
+func Validate(c Config) error {
+	for i, m := range []Model{c.Text, c.Image} {
+		if m.Provider != "deepseek" && m.Provider != "volcengine" {
+			return errors.New("请选择支持的服务商")
+		}
+		if i == 1 && m.Size != "" && m.Size != "1024x1024" && m.Size != "2048x2048" && m.Size != "2K" && m.Size != "4K" {
+			return errors.New("图片尺寸请选择 1024x1024、2048x2048、2K 或 4K")
+		}
+		if i == 1 && m.Provider != "volcengine" {
+			return errors.New("图片模型目前支持火山引擎")
+		}
+		if len(m.Model) > 200 || len(m.APIKey) > 4096 || strings.ContainsAny(m.APIKey, "\r\n") {
+			return errors.New("模型或密钥格式错误")
+		}
+		if m.Enabled && (strings.TrimSpace(m.Model) == "" || strings.TrimSpace(m.APIKey) == "") {
+			return errors.New("启用时必须填写模型 ID 和 API Key")
+		}
+	}
+	return nil
+}
+func Save(path string, c Config) error {
+	if err := Validate(c); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".ai-models-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if err = f.Chmod(0600); err == nil {
+		_, err = f.Write(b)
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+func Public(m Model) map[string]any {
+	return map[string]any{"enabled": m.Enabled && m.Model != "" && m.APIKey != "", "provider": m.Provider, "model": m.Model}
+}

@@ -1,0 +1,67 @@
+"""Renders a list of CostEntry into a .docx report via python-docx."""
+from __future__ import annotations
+
+import datetime
+from pathlib import Path
+
+from docx import Document
+from docx.shared import Pt
+
+from .models import CostEntry
+from .service import grand_total, totals_by_category
+
+
+def export_docx(entries: list[CostEntry], out_path, title: str = "成本配置报告", template_path=None) -> Path:
+    # The selected .docx supplies the page styling and any cover/instructions;
+    # generated report content is appended after its existing template content.
+    doc = Document(str(template_path)) if template_path else Document()
+    doc.add_heading(title, level=1)
+    doc.add_paragraph(f"生成时间：{datetime.datetime.now().strftime('%Y-%m-%d %H:%M')}")
+
+    table = doc.add_table(rows=1, cols=4)
+    table.style = "Light Grid Accent 1"
+    hdr = table.rows[0].cells
+    hdr[0].text, hdr[1].text, hdr[2].text, hdr[3].text = "日期", "类别", "说明", "金额"
+
+    for e in sorted(entries, key=lambda x: x.date):
+        row = table.add_row().cells
+        row[0].text = e.date
+        row[1].text = e.category
+        row[2].text = e.description
+        row[3].text = f"{e.amount:.2f} {e.currency}"
+
+    doc.add_paragraph("")
+    doc.add_heading("分类汇总", level=2)
+    for cat, total in sorted(totals_by_category(entries).items()):
+        doc.add_paragraph(f"{cat}：{total:.2f}")
+
+    doc.add_paragraph("")
+    p = doc.add_paragraph()
+    run = p.add_run(f"总计：{grand_total(entries):.2f}")
+    run.bold = True
+    run.font.size = Pt(14)
+
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(out_path))
+    return out_path
+
+
+def export_work_summary(out_path, title, episode_count, duration_seconds, template_path=None) -> Path:
+    """Prepare a work-specific draft, leaving unverified financial fields open."""
+    doc = Document(str(template_path)) if template_path else Document()
+    heading = doc.add_heading("成本配置比例情况报告", level=1)
+    heading.alignment = 1
+    doc.add_paragraph("微短剧成本配置情况（待填报核实）")
+    table = doc.add_table(rows=2, cols=5)
+    table.style = "Table Grid"
+    for cell, value in zip(table.rows[0].cells, ("序号", "微短剧名称", "集数和总时长", "总投资额", "演员总片酬占比")):
+        cell.text = value
+    duration = f"{duration_seconds / 60:.2f} 分钟" if duration_seconds is not None else "待填写"
+    for cell, value in zip(table.rows[1].cells, ("1", title, f"{episode_count} 集，总时长 {duration}", "待填写", "待填写")):
+        cell.text = value
+    doc.add_paragraph("报审机构：________________")
+    doc.add_paragraph("法定代表人或总编辑：________________")
+    doc.add_paragraph("填报日期：________________")
+    doc.save(str(out_path))
+    return Path(out_path)

@@ -1,0 +1,1 @@
+"""Local duplicate-video detection."""

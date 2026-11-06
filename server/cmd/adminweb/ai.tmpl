@@ -1,0 +1,19 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>内置 AI 模型配置</title>
+<style>
+{{template "layout-css"}}
+*{box-sizing:border-box}body{margin:0;background:#f3f6fb;color:#243249;font:15px/1.6 system-ui,sans-serif}h1{font-size:28px;line-height:1.5;margin:0 0 5px}p{color:#69788d}form{display:grid;grid-template-columns:1fr 1fr;gap:22px}section{min-width:0;background:white;border:1px solid #dfe5ed;border-radius:14px;padding:24px}label{display:block;margin:18px 0 5px}input:not([type=checkbox]),select{width:100%;padding:11px;border:1px solid #ccd7e7;border-radius:7px;font:inherit}small{color:#687b95}button{padding:12px 28px;background:#3466e7;color:white;border:0;border-radius:8px;font:inherit;cursor:pointer}.footer{grid-column:1/-1}.notice,.error{padding:14px;border-radius:8px;margin:18px 0}.notice{background:#e6f5ea;color:#205e32}.error{background:#ffe9e9;color:#982b2b}@media(max-width:850px){form{grid-template-columns:1fr}section{padding:16px}}</style></head><body>
+<div class="admin-shell">
+{{template "sidebar" "ai"}}
+<main class="admin-content"><h1>内置 AI 模型</h1><p>用户未配置个人 Key 时使用这里的模型。内置 Key 仅保存在服务端，调用费用由对应平台账户承担。</p>
+{{if .Error}}<div class="error" role="alert">{{.Error}}</div>{{end}}{{if .Notice}}<div class="notice" role="status">{{.Notice}}</div>{{end}}
+<form method="post" action="/admin/ai"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<section><h2>文字模型</h2><label><input type="checkbox" name="text_enabled" {{if .Text.Enabled}}checked{{end}}> 启用内置文字生成</label>
+<label for="tp">服务商</label><select id="tp" name="text_provider"><option value="deepseek" {{if eq .Text.Provider "deepseek"}}selected{{end}}>DeepSeek</option><option value="volcengine" {{if eq .Text.Provider "volcengine"}}selected{{end}}>火山引擎 Ark</option></select>
+<label for="tm">模型 ID</label><input id="tm" name="text_model" value="{{.Text.Model}}" maxlength="200" placeholder="填写服务商控制台中的模型 ID">
+<label for="tk">API Key</label><input id="tk" type="password" name="text_key" autocomplete="new-password" placeholder="留空保留原 Key" maxlength="4096"><small>{{if .TextHasKey}}已保存 Key{{else}}尚未配置 Key{{end}}，保存后不回显。</small><label><input type="checkbox" name="text_clear_key"> 清除已保存的文字 Key</label></section>
+<section><h2>图片模型</h2><label><input type="checkbox" name="image_enabled" {{if .Image.Enabled}}checked{{end}}> 启用内置图片生成</label>
+<label for="ip">服务商</label><select id="ip" name="image_provider"><option value="volcengine">火山引擎 Ark</option></select>
+<label for="im">模型 ID / 推理接入点 ID</label><input id="im" name="image_model" value="{{.Image.Model}}" maxlength="200" placeholder="填写已开通的图片模型 ID">
+<label for="is">图片尺寸</label><input id="is" name="image_size" value="{{if .Image.Size}}{{.Image.Size}}{{else}}2048x2048{{end}}" placeholder="2048x2048"><small>按模型要求填写 1024x1024、2048x2048、2K 或 4K。</small>
+<label for="ik">API Key</label><input id="ik" type="password" name="image_key" autocomplete="new-password" placeholder="留空保留原 Key" maxlength="4096"><small>{{if .ImageHasKey}}已保存 Key{{else}}尚未配置 Key{{end}}，保存后不回显。</small><label><input type="checkbox" name="image_clear_key"> 清除已保存的图片 Key</label></section>
+<div class="footer"><button type="submit">保存模型配置</button><p>禁用后停止新的内置调用。每张卡密每分钟最多 36 次生成请求；服务端最多同时处理 4 个请求。文字和图片分别计费。</p></div></form></main></div></body></html>

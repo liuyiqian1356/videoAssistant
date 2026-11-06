@@ -1,0 +1,24 @@
+# Core OCR + image/PDF handling for app.ocr_rename.engine
+rapidocr>=2.0
+onnxruntime>=1.18
+opencv-python-headless>=4.9
+Pillow>=10.0
+PyMuPDF>=1.24
+numpy>=1.26
+
+# app.cost_report.word_export
+python-docx>=1.1
+
+# app.ai_storyboard.* has no extra dependency -- it's stdlib urllib/json only.
+
+# app.storyboard.* (analyzes an EXISTING video -- not to be confused with
+# app.ai_storyboard, which generates a new one). Also needs ffmpeg + ffprobe
+# on PATH (not a pip package) for scene detection / frame / audio extraction.
+faster-whisper>=1.0
+
+# app.jianying.pywinauto_backend -- Windows only, do not install on macOS/Linux dev
+# machines (it will fail to build there anyway). Uncomment when setting up on Windows:
+# pywinauto>=0.6.8
+
+# Packaging
+nuitka>=2.4

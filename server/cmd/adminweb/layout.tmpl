@@ -1,0 +1,53 @@
+{{define "layout-css"}}
+.admin-shell {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  min-height: 100vh;
+}
+.admin-sidebar {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100vh;
+  height: 100dvh;
+  overflow: auto;
+  padding: 28px 18px;
+  background: #17243b;
+  color: #d9e3f5;
+}
+.admin-brand { display: flex; align-items: center; gap: 9px; color: #fff; font-size: 18px; font-weight: 760; }
+.admin-brand-mark { display: grid; flex: 0 0 31px; height: 31px; place-items: center; background: #4b76ef; border-radius: 9px; }
+.admin-sidebar small { display: block; color: #a0b0c9; margin: 10px 0 24px; }
+.admin-menu { display: grid; gap: 6px; }
+.admin-menu a { display: block; padding: 10px 12px; border-radius: 9px; color: #d9e3f5; text-decoration: none; font-weight: 650; }
+.admin-menu a:hover { background: #213453; }
+.admin-menu a[aria-current="page"] { background: #293e65; color: #fff; }
+.admin-menu a:focus-visible { outline: 2px solid #a9c1ff; outline-offset: -2px; }
+.admin-sidebar-footer { margin-top: 26px; padding: 14px 0; border-top: 1px solid #32415a; color: #a0b0c9; font-size: 12px; }
+.admin-content { min-width: 0; width: 100%; max-width: 1600px; margin: 0 auto; padding: 34px clamp(16px, 4vw, 60px) 54px; }
+@media (max-width: 850px) {
+  .admin-shell { grid-template-columns: 155px minmax(0, 1fr); }
+  .admin-sidebar { padding: 22px 12px; }
+  .admin-brand { font-size: 15px; }
+}
+@media (max-width: 520px) {
+  .admin-shell { grid-template-columns: 108px minmax(0, 1fr); }
+  .admin-sidebar { padding: 18px 8px; }
+  .admin-brand-mark, .admin-sidebar-footer { display: none; }
+  .admin-brand { font-size: 14px; }
+  .admin-menu a { padding: 9px 7px; }
+  .admin-content { padding: 20px 12px 36px; }
+}
+{{end}}
+
+{{define "sidebar"}}
+<aside class="admin-sidebar">
+  <div class="admin-brand"><span class="admin-brand-mark" aria-hidden="true">L</span>LicenseMVP</div>
+  <small>授权服务管理控制台</small>
+  <nav class="admin-menu" aria-label="后台菜单">
+    <a href="/admin/"{{if eq . "cards"}} aria-current="page"{{end}}>卡密管理</a>
+    <a href="/admin/ai"{{if eq . "ai"}} aria-current="page"{{end}}>内置 AI 模型</a>
+  </nav>
+  <div class="admin-sidebar-footer">后台仅通过 HTTPS 开放<br>所有操作即时生效</div>
+</aside>
+{{end}}

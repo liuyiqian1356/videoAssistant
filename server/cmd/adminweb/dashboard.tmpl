@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>卡密管理 · LicenseMVP</title>
+  <style>
+    {{template "layout-css"}}
+    :root{color-scheme:light;--ink:#172437;--muted:#6d7a8d;--line:#dfe6ee;--bg:#f5f7fa;--white:#fff;--blue:#2359d9;--blue2:#ecf2ff;--red:#b2323c}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+    a{color:var(--blue);text-decoration:none}button,input,select{font:inherit}button{cursor:pointer}code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
+    .top{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:24px}h1{font-size:28px;letter-spacing:-.4px;margin:0 0 5px}h2{font-size:17px;margin:0}.sub{color:var(--muted);margin:0}.top a{border:1px solid var(--line);background:#fff;padding:9px 14px;border-radius:9px;color:var(--ink)}
+    .stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:22px}.stat,.panel{background:var(--white);border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 7px rgba(26,43,73,.025)}.stat{padding:18px 20px}.stat b{display:block;font-size:28px;line-height:1.2;margin-top:8px}.stat span{color:var(--muted);font-size:12px}.stat.active b{color:var(--blue)}
+    .grid{display:grid;grid-template-columns:minmax(300px,390px) minmax(0,1fr);gap:18px;align-items:start}.panel{padding:23px}.panel p.hint{color:var(--muted);font-size:12px;margin:7px 0 20px}.field{margin:17px 0}.field label{display:block;font-weight:650;margin-bottom:7px}.field input,.field select,.filter input,.filter select{width:100%;border:1px solid #d5deea;border-radius:9px;background:#fff;padding:10px 11px;outline:none;color:var(--ink)}.field input:focus,.field select:focus,.filter input:focus,.filter select:focus{border-color:#7e9cf2;box-shadow:0 0 0 3px #e6ecff}.primary{border:0;border-radius:9px;background:var(--blue);color:#fff;font-weight:680;padding:11px 16px;width:100%}.primary:hover{background:#1b49b7}.alert{padding:12px 15px;border-radius:9px;margin-bottom:18px;background:#e9f6ee;color:#17633d;border:1px solid #bee5cb}.alert.error{background:#fff1f1;color:#a32836;border-color:#f0cbd0}
+    .generated{margin-top:17px;padding:15px;background:#f0f5ff;border:1px solid #d3e1ff;border-radius:10px}.generated strong{display:block;margin-bottom:9px}.generated textarea{width:100%;min-height:120px;border:1px solid #d7e1f2;border-radius:8px;padding:10px;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical}.copy{margin-top:8px;border:1px solid #abc0f5;background:#fff;color:var(--blue);border-radius:8px;padding:7px 12px;font-weight:650}
+    .list-panel{padding:0;overflow:hidden}.list-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:22px 22px 0}.list-head small{color:var(--muted)}.filter{display:grid;grid-template-columns:minmax(140px,1fr) 112px 112px auto;gap:8px;padding:18px 22px}.filter button{border:1px solid #ccd9eb;background:#f7f9fd;color:var(--ink);border-radius:9px;padding:9px 14px;font-weight:650}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left}th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#778498;background:#f9fbfd;font-weight:700}th,td{padding:12px 14px;border-bottom:1px solid #ebeff4}td{font-size:12px}td:first-child,th:first-child{padding-left:22px}td:last-child,th:last-child{padding-right:22px}tbody tr:hover{background:#fafcff}.badge{display:inline-block;padding:3px 8px;border-radius:99px;font-size:11px;font-weight:700}.badge.unused{background:#eef2f6;color:#657387}.badge.active{background:#e8f4ed;color:#207449}.badge.expired{background:#fff1dc;color:#986514}.badge.revoked{background:#fde9eb;color:#a73440}.machine{max-width:150px;overflow:hidden;text-overflow:ellipsis;color:#7b8798}.note{max-width:150px;overflow:hidden;text-overflow:ellipsis;color:#59677a}.revoke{background:transparent;border:0;color:var(--red);font-size:12px;padding:4px}.empty{padding:48px 20px;text-align:center;color:var(--muted)}.pager{display:flex;justify-content:space-between;align-items:center;padding:15px 22px;color:var(--muted);font-size:12px}.pager a{padding:5px 9px;border:1px solid var(--line);border-radius:6px}.pager span{display:inline-flex;gap:7px}
+    .revoke-details summary{color:var(--red);cursor:pointer;list-style:none;font-size:12px}.revoke-details summary::-webkit-details-marker{display:none}.revoke-details[open]{min-width:135px}.revoke-details p{margin:8px 0 4px;color:var(--muted);white-space:normal}.revoke-details button{padding:5px 0;font-weight:700}
+    @media(max-width:1100px){.stats{grid-template-columns:repeat(3,1fr)}.grid{grid-template-columns:1fr}}@media(max-width:650px){.top{align-items:center}.top{flex-wrap:wrap;gap:10px}.top a{white-space:nowrap}.stats{grid-template-columns:repeat(2,1fr)}.stat{padding:13px}.stat b{font-size:23px}.panel{padding:18px}.filter{grid-template-columns:1fr 1fr}.filter input{grid-column:1/-1}.filter button{grid-column:1/-1}}
+  </style>
+</head>
+<body>
+<div class="admin-shell">
+  {{template "sidebar" "cards"}}
+  <main class="admin-content">
+    <div class="top"><div><h1>卡密管理</h1><p class="sub">生成、查询和吊销软件授权卡密</p></div><a href="/admin/export.csv">导出全部 CSV</a></div>
+    {{if .Error}}<div class="alert error" role="alert">{{.Error}}</div>{{end}}
+    {{if .Notice}}<div class="alert" role="status">{{.Notice}}</div>{{end}}
+    <div class="stats"><div class="stat"><span>卡密总数</span><b>{{.Total}}</b></div><div class="stat"><span>未使用</span><b>{{.Unused}}</b></div><div class="stat active"><span>已激活</span><b>{{.Active}}</b></div><div class="stat"><span>已过期</span><b>{{.Expired}}</b></div><div class="stat"><span>已吊销</span><b>{{.Revoked}}</b></div></div>
+    <div class="grid">
+      <section class="panel"><h2>生成新卡密</h2><p class="hint">有效期从用户首次激活当天开始计算。</p>
+        <form method="post" action="/admin/generate">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <div class="field"><label for="plan">授权套餐</label><select id="plan" name="plan"><option value="30d">30 天</option><option value="365d">365 天</option><option value="lifetime">永久</option></select></div>
+          <div class="field"><label for="count">生成数量</label><input id="count" name="count" type="number" min="1" max="100" value="1" required></div>
+          <div class="field"><label for="note">备注 / 批次</label><input id="note" name="note" maxlength="200" placeholder="例如：11 月订单 / 渠道 A"></div>
+          <button class="primary" type="submit">生成卡密</button>
+        </form>
+        {{if .Generated}}<div class="generated"><strong>本次生成的卡密</strong><textarea id="newcodes" readonly>{{range .Generated}}{{.}}
+{{end}}</textarea><button class="copy" type="button" onclick="navigator.clipboard.writeText(document.getElementById('newcodes').value).then(()=>{this.textContent='已复制'})">复制全部</button></div>{{end}}
+      </section>
+      <section class="panel list-panel"><div class="list-head"><h2>卡密列表</h2><small>当前匹配 {{.Matches}} 条 · 每页 50 条</small></div>
+        <form class="filter" method="get" action="/admin/"><input name="q" value="{{.Query}}" placeholder="搜索卡密、备注或机器码" aria-label="搜索"><select name="status" aria-label="状态"><option value="">全部状态</option><option value="unused" {{if eq .Status "unused"}}selected{{end}}>未使用</option><option value="active" {{if eq .Status "active"}}selected{{end}}>已激活</option><option value="expired" {{if eq .Status "expired"}}selected{{end}}>已过期</option><option value="revoked" {{if eq .Status "revoked"}}selected{{end}}>已吊销</option></select><select name="plan" aria-label="套餐"><option value="">全部套餐</option><option value="30d" {{if eq .Plan "30d"}}selected{{end}}>30 天</option><option value="365d" {{if eq .Plan "365d"}}selected{{end}}>365 天</option><option value="lifetime" {{if eq .Plan "lifetime"}}selected{{end}}>永久</option></select><button type="submit">筛选</button></form>
+        <div class="table-wrap"><table><thead><tr><th>卡密</th><th>套餐</th><th>状态</th><th>创建时间</th><th>到期时间</th><th>机器码</th><th>备注</th><th>操作</th></tr></thead><tbody>
+          {{range .Rows}}<tr><td><code>{{.Code}}</code></td><td>{{if eq .Plan "30d"}}30 天{{else if eq .Plan "365d"}}365 天{{else}}永久{{end}}</td><td><span class="badge {{.Status}}">{{if eq .Status "unused"}}未使用{{else if eq .Status "active"}}已激活{{else if eq .Status "expired"}}已过期{{else}}已吊销{{end}}</span></td><td>{{.Created}}</td><td>{{.Expires}}</td><td class="machine" title="{{.Machine}}">{{if .Machine}}{{.Machine}}{{else}}—{{end}}</td><td class="note" title="{{.Note}}">{{if .Note}}{{.Note}}{{else}}—{{end}}</td><td>{{if ne .Status "revoked"}}<details class="revoke-details"><summary>吊销</summary><form method="post" action="/admin/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="code" value="{{.Code}}"><p>确认吊销这张卡密？</p><button class="revoke" type="submit">确认吊销</button></form></details>{{else}}—{{end}}</td></tr>{{end}}
+        </tbody></table>{{if not .Rows}}<div class="empty">暂无符合条件的卡密</div>{{end}}</div>
+        <div class="pager"><span>第 {{.Page}} 页</span><span>{{if .Prev}}<a href="{{.Prev}}">上一页</a>{{end}}{{if .Next}}<a href="{{.Next}}">下一页</a>{{end}}</span></div>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

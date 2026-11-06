@@ -1,0 +1,49 @@
+Third party notices for 视频助手
+================================
+
+FFmpeg command-line tools (ffmpeg.exe and ffprobe.exe)
+------------------------------------------------------
+The Windows build includes unmodified FFmpeg binaries from the BtbN
+FFmpeg-Builds static GPL build (FFmpeg 9.0 release):
+
+  Binary archive:
+  https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-gpl-9.0.zip
+
+The exact archive SHA-256 and FFmpeg build version used for this EXE are in
+ffmpeg-build-info.txt (also shipped next to the EXE).
+
+  FFmpeg source: https://github.com/FFmpeg/FFmpeg
+  Build scripts and dependency recipes:
+  https://github.com/BtbN/FFmpeg-Builds
+
+This build uses the GPLv3 variant and includes GPL-only libraries
+(including libx264) used by the application's MP4 video processing
+features. The full GNU GPL v3 license text is included as
+FFmpeg-GPLv3-LICENSE.txt. The FFmpeg binaries are separate command-line
+programs launched by the app and are licensed separately from 视频助手.
+The corresponding FFmpeg source revision is identified in
+ffmpeg-build-info.txt; the BtbN repository contains the build scripts and
+dependency recipes for its published binaries. FFmpeg's own -L option
+prints its licensing notice.
+
+The BtbN/FFmpeg-Builds build scripts are MIT licensed. Refer to the upstream
+repositories for the licenses of FFmpeg and all libraries in that build.
+
+FableCut browser video editor
+-----------------------------
+The local multi-track editor is based on FableCut 1.6.0 by Ronak Parmar,
+licensed under the MIT License. Its license text is included at
+vendor/fablecut/editor/LICENSE and with the packaged editor resources.
+Upstream: https://github.com/ronak-create/FableCut
+
+Node.js runtime (Windows and macOS builds)
+-------------------------------
+The Windows build bundles the Node.js 24.14.1 runtime distributed with the
+ChangeNameTool 2.1.61 resource package. Node.js and its bundled dependency
+notices are included at vendor/fablecut/node/LICENSE. Node.js is distributed
+under the MIT License and contains externally maintained components with
+their own license terms; refer to that included notice for the full list.
+
+The macOS build bundles the official Node.js 24.14.1 standalone runtime
+from https://nodejs.org/dist/v24.14.1/. Its complete license and dependency
+notices are included at fablecut-node/LICENSE-mac in the packaged app.

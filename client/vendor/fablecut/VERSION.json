@@ -1,0 +1,15 @@
+{
+  "fablecutCommit": "4b7d8f5b4e3e40e9f6f55503667bf0e523d8d3d8",
+  "nodeVersion": "24.14.1",
+  "localChanges": [
+    "add V4 timeline track",
+    "honor media.thumbnailTime for scene bin thumbnails",
+    "show scene displayDuration in the project bin",
+    "expose screenshot readiness and preparation hooks",
+    "accept decoded silent waveforms and short-video scene counts",
+    "generate scene thumbnails serially with bounded retry diagnostics",
+    "keep V2 adjustment clips visible on the timeline without altering source colors",
+    "build deterministic content-driven V2-V4 and A2-A4 timelines from local OCR, audio, and frame activity",
+    "center the project name and connection status as one top-bar group"
+  ]
+}

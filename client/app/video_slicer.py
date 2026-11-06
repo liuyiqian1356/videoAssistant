@@ -1,0 +1,89 @@
+"""Frame-accurate, fixed-duration MP4 slicing with cancellable FFmpeg jobs."""
+from __future__ import annotations
+
+import math
+import os
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from typing import Callable
+
+from .dedup.processor import ProcessingCancelled, probe
+from .media_tools import executable
+
+
+DEFAULT_SLICE_SECONDS = 10
+
+
+def _safe_name(name: str) -> str:
+    return "".join("_" if char in '\\/:*?"<>|' else char for char in name).strip() or "片段"
+
+
+def _available(path: Path) -> Path:
+    if not path.exists():
+        return path
+    for index in range(2, 10000):
+        candidate = path.with_name(f"{path.stem}_{index}{path.suffix}")
+        if not candidate.exists():
+            return candidate
+    raise RuntimeError("输出文件名已用尽")
+
+
+def slice_video(source: Path, output_root: Path, seconds: float,
+                prefix: str = "片段", category: str = "分镜",
+                should_stop: Callable[[], bool] = lambda: False,
+                on_piece: Callable[[Path], None] = lambda _path: None) -> list[Path]:
+    if not math.isfinite(seconds) or not 0.5 <= seconds <= 3600:
+        raise ValueError("切片时长必须在 0.5～3600 秒之间")
+    info = probe(source)
+    target_dir = output_root / _safe_name(source.stem)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    ffmpeg = executable("ffmpeg")
+    pieces = []
+    count = math.ceil(info["duration"] / seconds)
+    for index in range(count):
+        if should_stop():
+            raise ProcessingCancelled()
+        start = index * seconds
+        length = min(seconds, info["duration"] - start)
+        if length < 0.08:
+            break
+        filename = f"{_safe_name(prefix)}_{_safe_name(category)}{index + 1:03}.mp4"
+        destination = _available(target_dir / filename)
+        with tempfile.NamedTemporaryFile(prefix=".slice-", suffix=".mp4", dir=target_dir,
+                                         delete=False) as handle:
+            staged = Path(handle.name)
+        command = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+                   "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(source),
+                   "-map", "0:v:0", "-map", "0:a:0?", "-vf",
+                   "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264",
+                   "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                   "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(staged)]
+        try:
+            with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errors:
+                process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
+                while process.poll() is None:
+                    if should_stop():
+                        process.terminate()
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait()
+                        raise ProcessingCancelled()
+                    time.sleep(0.15)
+                if process.returncode:
+                    errors.seek(0)
+                    raise RuntimeError(errors.read()[-2000:].strip() or f"FFmpeg 退出码 {process.returncode}")
+            actual = probe(staged)
+            if abs(actual["duration"] - length) > max(0.35, length * 0.03):
+                raise RuntimeError(f"切片时长异常：{destination.name}")
+            if info["has_audio"] and not actual["has_audio"]:
+                raise RuntimeError(f"切片缺少音轨：{destination.name}")
+            os.replace(staged, destination)
+            pieces.append(destination)
+            on_piece(destination)
+        finally:
+            staged.unlink(missing_ok=True)
+    return pieces

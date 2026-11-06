@@ -1,0 +1,62 @@
+name: Windows x64 EXE
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'client/**'
+      - '.github/workflows/windows-x64.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: client/requirements.txt
+      - name: Read bundled Node version
+        id: runtime
+        shell: pwsh
+        run: |
+          $version = (Get-Content vendor/fablecut/VERSION.json -Raw | ConvertFrom-Json).nodeVersion
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid Node version: $version" }
+          "node=$version" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.runtime.outputs.node }}
+          architecture: x64
+      - name: Prepare build environment
+        id: release
+        shell: pwsh
+        run: |
+          Copy-Item (Get-Command node.exe).Source vendor/fablecut/node/node.exe
+          python -m venv .venv-win
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = python tools/bump_version.py --current
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Build and verify EXE
+        shell: cmd
+        run: call build_windows.bat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: videoAssistant-windows-x64-${{ steps.release.outputs.version }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            client/dist/视频助手-${{ steps.release.outputs.version }}.exe
+            client/dist/THIRD_PARTY_NOTICES.txt
+            client/dist/FFmpeg-GPLv3-LICENSE.txt
+            client/dist/ffmpeg-build-info.txt

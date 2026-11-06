@@ -1,0 +1,283 @@
+// Command adminweb serves the license management UI on loopback only.
+// Nginx must authenticate every /admin/ request before proxying here.
+package main
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/csv"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"html/template"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"license-mvp/server/internal/aiconfig"
+	"license-mvp/server/internal/store"
+)
+
+//go:embed dashboard.tmpl ai.tmpl layout.tmpl
+var assets embed.FS
+
+var dashboard = template.Must(template.ParseFS(assets, "dashboard.tmpl", "layout.tmpl"))
+
+type row struct {
+	Code, Plan, Status, Machine, Created, Activated, Expires, Note string
+}
+
+type view struct {
+	CSRF, Error, Notice, Query, Status, Plan, Prev, Next   string
+	Rows                                                   []row
+	Generated                                              []string
+	Total, Unused, Active, Expired, Revoked, Matches, Page int
+}
+
+type app struct {
+	aiPath string
+	store  *store.Store
+	csrf   string
+}
+
+func main() {
+	dbPath := envOr("LICENSE_DB_PATH", "./data/licenses.json")
+	addr := envOr("LICENSE_ADMIN_LISTEN_ADDR", "127.0.0.1:8788")
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+		log.Fatal("LICENSE_ADMIN_LISTEN_ADDR must be a loopback IP and port")
+	}
+	st, err := store.Open(dbPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	csrfBytes := make([]byte, 32)
+	if _, err := rand.Read(csrfBytes); err != nil {
+		log.Fatal(err)
+	}
+	a := &app{store: st, csrf: hex.EncodeToString(csrfBytes), aiPath: envOr("LICENSE_AI_CONFIG_PATH", aiconfig.Path(dbPath))}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/admin/", a.home)
+	mux.HandleFunc("/admin/ai", a.ai)
+	mux.HandleFunc("/admin/generate", a.generate)
+	mux.HandleFunc("/admin/revoke", a.revoke)
+	mux.HandleFunc("/admin/export.csv", a.export)
+	srv := &http.Server{Addr: addr, Handler: secureHeaders(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second}
+	log.Printf("license admin listening on %s", addr)
+	log.Fatal(srv.ListenAndServe())
+}
+
+func envOr(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func secureHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *app) render(w http.ResponseWriter, r *http.Request, status int, message string, generated []string) {
+	cards, err := a.store.List()
+	if err != nil {
+		http.Error(w, "读取卡密失败", http.StatusInternalServerError)
+		log.Printf("list cards: %v", err)
+		return
+	}
+	sort.Slice(cards, func(i, j int) bool { return cards[i].CreatedAt.After(cards[j].CreatedAt) })
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	statusFilter := r.URL.Query().Get("status")
+	planFilter := r.URL.Query().Get("plan")
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	if page < 1 {
+		page = 1
+	}
+	v := view{CSRF: a.csrf, Query: r.URL.Query().Get("q"), Status: statusFilter, Plan: planFilter, Page: page, Generated: generated, Total: len(cards)}
+	if status >= 400 {
+		v.Error = message
+	} else {
+		v.Notice = message
+	}
+	for _, card := range cards {
+		switch card.Status {
+		case store.StatusUnused:
+			v.Unused++
+		case store.StatusActive:
+			v.Active++
+		case store.StatusExpired:
+			v.Expired++
+		case store.StatusRevoked:
+			v.Revoked++
+		}
+		if q != "" && !strings.Contains(strings.ToLower(card.Code+" "+card.Note+" "+card.MachineID), q) {
+			continue
+		}
+		if statusFilter != "" && string(card.Status) != statusFilter {
+			continue
+		}
+		if planFilter != "" && string(card.Plan) != planFilter {
+			continue
+		}
+		v.Matches++
+		if v.Matches <= (page-1)*50 || len(v.Rows) >= 50 {
+			continue
+		}
+		v.Rows = append(v.Rows, row{Code: card.Code, Plan: string(card.Plan), Status: string(card.Status), Machine: card.MachineID, Created: formatTime(&card.CreatedAt), Activated: formatTime(card.ActivatedAt), Expires: formatTime(card.ExpiresAt), Note: card.Note})
+	}
+	filters := url.Values{"q": {v.Query}, "status": {v.Status}, "plan": {v.Plan}}
+	if page > 1 {
+		filters.Set("page", strconv.Itoa(page-1))
+		v.Prev = "/admin/?" + filters.Encode()
+	}
+	if page*50 < v.Matches {
+		filters.Set("page", strconv.Itoa(page+1))
+		v.Next = "/admin/?" + filters.Encode()
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := dashboard.ExecuteTemplate(w, "dashboard.tmpl", v); err != nil {
+		log.Printf("render dashboard: %v", err)
+	}
+}
+
+func formatTime(value *time.Time) string {
+	if value == nil {
+		return "—"
+	}
+	return value.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04")
+}
+
+func (a *app) home(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/admin/" || r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	a.render(w, r, http.StatusOK, "", nil)
+}
+
+func (a *app) checkPost(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "仅支持 POST", http.StatusMethodNotAllowed)
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "提交内容过大或格式错误", http.StatusBadRequest)
+		return false
+	}
+	provided := r.PostForm.Get("csrf")
+	if subtle.ConstantTimeCompare([]byte(provided), []byte(a.csrf)) != 1 {
+		http.Error(w, "页面已失效，请刷新后重试", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+func (a *app) generate(w http.ResponseWriter, r *http.Request) {
+	if !a.checkPost(w, r) {
+		return
+	}
+	plan := store.Plan(r.PostForm.Get("plan"))
+	count, err := strconv.Atoi(r.PostForm.Get("count"))
+	if (plan != store.Plan30Days && plan != store.Plan365Days && plan != store.PlanLifetime) || err != nil || count < 1 || count > 100 {
+		a.render(w, r, http.StatusBadRequest, "请选择有效套餐，单次生成 1–100 张", nil)
+		return
+	}
+	note := strings.TrimSpace(r.PostForm.Get("note"))
+	if len([]rune(note)) > 200 {
+		a.render(w, r, http.StatusBadRequest, "备注不能超过 200 字", nil)
+		return
+	}
+	codes, err := a.store.Generate(plan, count, note, randomCode)
+	if err != nil {
+		log.Printf("generate cards: %v", err)
+		a.render(w, r, http.StatusInternalServerError, "生成失败，请稍后重试", nil)
+		return
+	}
+	a.render(w, r, http.StatusOK, fmt.Sprintf("已生成 %d 张卡密，请及时复制保存", len(codes)), codes)
+}
+
+func (a *app) revoke(w http.ResponseWriter, r *http.Request) {
+	if !a.checkPost(w, r) {
+		return
+	}
+	code := strings.ToUpper(strings.TrimSpace(r.PostForm.Get("code")))
+	if len(code) < 8 || len(code) > 40 {
+		a.render(w, r, http.StatusBadRequest, "卡密格式错误", nil)
+		return
+	}
+	if err := a.store.Revoke(code); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			a.render(w, r, http.StatusNotFound, "卡密不存在", nil)
+			return
+		}
+		log.Printf("revoke card: %v", err)
+		a.render(w, r, http.StatusInternalServerError, "吊销失败，请稍后重试", nil)
+		return
+	}
+	a.render(w, r, http.StatusOK, "卡密已吊销，客户端下次联网校验后将失效", nil)
+}
+
+func (a *app) export(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "仅支持 GET", http.StatusMethodNotAllowed)
+		return
+	}
+	cards, err := a.store.List()
+	if err != nil {
+		log.Printf("export cards: %v", err)
+		http.Error(w, "导出失败", http.StatusInternalServerError)
+		return
+	}
+	sort.Slice(cards, func(i, j int) bool { return cards[i].CreatedAt.After(cards[j].CreatedAt) })
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", "attachment; filename=licenses-"+time.Now().Format("20060102")+".csv")
+	_, _ = w.Write([]byte{0xef, 0xbb, 0xbf})
+	writer := csv.NewWriter(w)
+	_ = writer.Write([]string{"卡密", "套餐", "状态", "机器码", "创建时间", "激活时间", "到期时间", "备注"})
+	for _, card := range cards {
+		_ = writer.Write([]string{card.Code, string(card.Plan), string(card.Status), card.MachineID, formatTime(&card.CreatedAt), formatTime(card.ActivatedAt), formatTime(card.ExpiresAt), safeCSVText(card.Note)})
+	}
+	writer.Flush()
+}
+
+// Spreadsheet programs may execute formula-looking text when opening a CSV.
+func safeCSVText(value string) string {
+	trimmed := strings.TrimLeft(value, " \t\r\n")
+	if trimmed != "" && strings.ContainsRune("=+-@", []rune(trimmed)[0]) {
+		return "'" + value
+	}
+	return value
+}
+
+func randomCode() string {
+	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		panic(err)
+	}
+	var out strings.Builder
+	for i, b := range buf {
+		if i > 0 && i%4 == 0 {
+			out.WriteByte('-')
+		}
+		out.WriteByte(alphabet[int(b)%len(alphabet)])
+	}
+	return out.String()
+}

@@ -1,0 +1,366 @@
+"""Work-level processing behind the "single work" and "batch" pages: one
+*work* is a folder of videos (e.g. one drama's episodes). For each work we
+analyze every video (scene detect + OCR + optional Whisper transcript) and
+produce the deliverables the user ticked.
+
+No tkinter in here -- progress goes out through the `log(channel, message)`
+callback, where channel is "main" (per-video progress) or "delivery"
+(deliverable results), so a UI can route them to separate log panes.
+"""
+from __future__ import annotations
+
+import dataclasses
+import datetime
+import json
+import re
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from pathlib import Path
+from typing import Callable
+
+from .ai_storyboard.generator import generate_storyboard
+from .ai_storyboard.providers import ProviderError
+from .cost_report import service as cost_service
+from .cost_report.word_export import export_docx as export_cost_docx
+from .cost_report.delivery import export_cost_png
+from .dedup.scanner import scan as scan_duplicates
+from .dedup.processor import (DEEP as MODE_DEEP_DEDUP, NORMAL as MODE_NORMAL,
+                              SMART as MODE_SMART_DEDUP, PRESETS, VIDEO_MODES,
+                              ProcessingCancelled, VideoSettings, process_video)
+from .media_tools import executable
+from .video_slicer import DEFAULT_SLICE_SECONDS, slice_video
+from .storyboard import package_assets, workbench
+from .storyboard.ffmpeg_tools import cut_clip, probe_duration_seconds
+from .storyboard.export import export_docx as export_analysis_docx
+from .storyboard.pipeline import analyze_video
+
+MIN_CLIP_SECONDS = 0.5  # shorter "scenes" are detector flicker, not usable clips
+
+VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm"}
+
+MODE_SCENES_OCR = "场景 + 画面文字"
+MODE_WITH_TRANSCRIPT = "场景 + 画面文字 + 字幕转写"
+MODE_DUPLICATE_SCAN = "相似视频扫描"
+TASK_ANALYSIS = "内容分析"
+TASK_VIDEO = "视频输出"
+TASK_SCAN = "相似度检测"
+TASK_MODES = {
+    TASK_ANALYSIS: [MODE_WITH_TRANSCRIPT, MODE_SCENES_OCR],
+    TASK_VIDEO: [MODE_NORMAL, MODE_SMART_DEDUP, MODE_DEEP_DEDUP],
+    TASK_SCAN: [MODE_DUPLICATE_SCAN],
+}
+MODES = [mode for modes in TASK_MODES.values() for mode in modes]
+
+WHISPER_MODELS = ["tiny", "base", "small", "medium"]
+
+LogFn = Callable[[str, str], None]
+ProgressFn = Callable[[str, int | None], None]
+
+
+@dataclasses.dataclass
+class WorkRequest:
+    input_dir: Path
+    output_dir: Path
+    title: str
+    mode: str = MODE_WITH_TRANSCRIPT
+    whisper_model: str = "small"
+    deliver_report: bool = True
+    deliver_cost: bool = False
+    deliver_storyboard: bool = False
+    deliver_clips: bool = False
+    deliver_poster: bool = False
+    deliver_engineering: bool = False
+    cost_template_path: Path | None = None
+    video_settings: VideoSettings | None = None
+    deliver_editor_capture: bool = False
+
+
+def list_videos(folder: Path) -> list[Path]:
+    try:
+        return sorted(
+            (p for p in Path(folder).iterdir() if p.is_file() and p.suffix.lower() in VIDEO_EXTS),
+            key=lambda p: tuple(int(part) if i % 2 else part.casefold()
+                                for i, part in enumerate(re.split(r"(\d+)", p.name))),
+        )
+    except OSError:
+        return []
+
+
+def find_works(root: Path) -> list[Path]:
+    """Batch discovery: every direct subfolder holding videos is a work
+    (the root itself too, if it has videos directly inside)."""
+    root = Path(root)
+    works = [root] if list_videos(root) else []
+    try:
+        subs = sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
+    except OSError:
+        subs = []
+    works.extend(p for p in subs if list_videos(p))
+    return works
+
+
+def _safe_name(name: str) -> str:
+    return "".join("_" if c in '\\/:*?"<>|' else c for c in name).strip() or "未命名作品"
+
+
+def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lambda: False,
+             *, progress: ProgressFn = lambda _stage, _percent: None) -> tuple[int, int]:
+    """Returns (videos_ok, videos_failed). Never raises for per-video or
+    per-deliverable failures -- they're logged and counted instead, so one
+    bad episode doesn't abort the whole work."""
+    videos = list_videos(req.input_dir)
+    out_dir = Path(req.output_dir) / _safe_name(req.title)
+    if req.mode in VIDEO_MODES and out_dir.resolve() == req.input_dir.resolve():
+        log("main", "输出作品目录与输入目录相同，请另选输出目录，避免覆盖源视频。")
+        return 0, len(videos)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    log("main", f"开始处理《{req.title}》：{len(videos)} 个视频 → {out_dir}")
+
+    if videos:
+        try:
+            executable("ffmpeg")
+            executable("ffprobe")
+        except FileNotFoundError as exc:
+            log("main", f"错误：{exc}")
+            return 0, len(videos)
+
+    if req.mode in VIDEO_MODES:
+        if videos:
+            log("delivery", "视频输出与交付内容并行处理，内容分析使用原始视频。")
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="work-delivery") as pool:
+                delivery = pool.submit(_run_deliverables, req, videos, out_dir, log, should_stop)
+                ok, failed = _run_video_output(req, videos, out_dir, log, should_stop, progress)
+                if not delivery.done() and not should_stop():
+                    progress("成片处理结束，正在完成交付内容", None)
+                try:
+                    delivery.result()
+                except Exception as exc:
+                    log("delivery", f"交付任务失败 — {exc}")
+        else:
+            ok = failed = 0
+        log("main", f"《{req.title}》处理结束：视频输出成功 {ok}，失败 {failed}")
+        return ok, failed
+
+    if req.mode == MODE_DUPLICATE_SCAN:
+        progress("正在扫描视频相似度", None)
+        log("main", "相似视频扫描：每个视频抽取 9 帧判断画面相似；匹配项再用 SHA-256 核实文件是否完全相同")
+        try:
+            report = scan_duplicates(req.input_dir, samples=9, max_distance=8)
+            path = out_dir / f"{_safe_name(req.title)}_去重报告.json"
+            path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except Exception as exc:
+            log("main", f"相似视频扫描失败 — {exc}")
+            return 0, len(videos)
+        for match in report["matches"]:
+            first, second = Path(match["first"]).name, Path(match["second"]).name
+            if match["identical_file"]:
+                log("main", f"文件完全相同：{first} ↔ {second}（SHA-256 一致）")
+            else:
+                log("main", f"画面相似：{first} ↔ {second}（平均距离 {match['mean_phash_distance']}/64；文件内容不完全相同）")
+        for error in report["errors"]:
+            log("main", f"跳过 {Path(error['path']).name}：{error['error']}")
+        log("delivery", f"相似度报告已生成：{path}（文件完全相同 {report['exact_duplicate_pairs']} 对，画面相似 {report['visually_similar_pairs']} 对）")
+        return report["scanned"], len(report["errors"])
+
+    ok, failed = _run_deliverables(req, videos, out_dir, log, should_stop, progress)
+    log("main", f"《{req.title}》处理结束：成功 {ok}，失败 {failed}")
+    return ok, failed
+
+
+def _run_video_output(req, videos, out_dir, log, should_stop, progress):
+    settings = req.video_settings or PRESETS[req.mode]
+    ok = failed = 0
+    for index, video in enumerate(videos, start=1):
+        if should_stop():
+            log("main", "已停止")
+            break
+        stage = f"第 {index}/{len(videos)} 集 · {req.mode}"
+        progress(stage, 0)
+        log("main", f"[{index}/{len(videos)}] {video.name}：开始{req.mode}")
+        try:
+            stem = f"{_safe_name(req.title)}-第{index}集"
+            path = process_video(video, out_dir, req.mode, settings, should_stop, filename=f"{stem}.mp4",
+                                 on_progress=lambda percent: progress(stage, percent))
+        except ProcessingCancelled:
+            log("main", "已停止；未完成的临时视频已清理")
+            break
+        except Exception as exc:
+            failed += 1
+            log("main", f"[{index}/{len(videos)}] {video.name}：失败 — {exc}")
+            continue
+        ok += 1
+        log("delivery", f"视频已生成并校验：{path}")
+        if (req.deliver_clips or req.deliver_editor_capture) and not should_stop():
+            workspace = (nullcontext(out_dir / "切片") if req.deliver_clips
+                         else tempfile.TemporaryDirectory(prefix="editor-clips-"))
+            try:
+                with workspace as clips_root:
+                    progress(f"第 {index}/{len(videos)} 集 · 固定时长切片", None)
+                    pieces = slice_video(path, Path(clips_root), DEFAULT_SLICE_SECONDS,
+                                         prefix=stem, category="切片", should_stop=should_stop)
+                    log("delivery", f"{stem}：已按 {DEFAULT_SLICE_SECONDS} 秒切出 {len(pieces)} 段素材")
+                    if req.deliver_editor_capture and not should_stop():
+                        from .fablecut_capture import capture_episode
+
+                        target = out_dir / "工程图输出" / f"{stem}.png"
+                        progress(f"第 {index}/{len(videos)} 集 · 生成剪辑器截图", None)
+                        if capture_episode(pieces, target, f"{req.title} · 第{index}集", should_stop):
+                            log("delivery", f"剪辑器截图已生成：{target}")
+            except ProcessingCancelled:
+                log("delivery", f"{stem}：切片已停止")
+                break
+            except Exception as exc:
+                log("delivery", f"{stem}：切片或剪辑器截图失败 — {exc}")
+    return ok, failed
+
+
+def _run_deliverables(req, videos, out_dir, log, should_stop,
+                      progress=lambda _stage, _percent: None):
+    video_mode = req.mode in VIDEO_MODES
+    if video_mode:
+        original_log = log
+        log = lambda _channel, message: original_log("delivery", message)
+
+    progress("正在准备交付内容", None)
+    synopsis = ""
+    episode_count = str(len(videos))
+    if (video_mode or req.deliver_poster) and not should_stop():
+        try:
+            synopsis, episode_count = package_assets.export_metadata(req.input_dir, out_dir, req.title, videos)
+            log("delivery", "作品资料已整理：简介.txt、集数.txt")
+        except (OSError, UnicodeError) as exc:
+            log("delivery", f"作品资料整理失败 — {exc}")
+
+    if req.deliver_poster and videos and not should_stop():
+        try:
+            package_assets.export_poster(req.input_dir, out_dir, req.title, synopsis, videos[0], log, should_stop)
+        except Exception as exc:
+            log("delivery", f"海报生成失败 — {exc}")
+
+    if req.deliver_cost and video_mode and not should_stop():
+        try:
+            duration = None
+            if episode_count.strip() == str(len(videos)):
+                duration = sum(probe_duration_seconds(video) for video in videos)
+            path = export_cost_png(req.input_dir, out_dir, req.title, episode_count, duration,
+                                   req.cost_template_path, should_stop)
+            if path:
+                log("delivery", f"成本配置 PNG 已交付：{path.name}")
+        except Exception as exc:
+            log("delivery", f"成本配置比例情况报告生成失败 — {exc}")
+
+    client = None
+    if req.deliver_engineering and not should_stop():
+        from .ai_storyboard.routing import chat_client
+        try:
+            client = chat_client()
+        except Exception as exc:
+            log("delivery", f"AI 文案不可用，工程图仍将生成关键帧 — {exc}")
+
+    episodes = []
+    engineering_dir = out_dir / "AI分镜工程图"
+    ok = failed = 0
+    analyze = not video_mode or any((req.deliver_report, req.deliver_engineering))
+    with tempfile.TemporaryDirectory(prefix="work-analysis-") as temporary:
+        for i, video in enumerate(videos if analyze else (), start=1):
+            if should_stop():
+                log("main", "已停止")
+                break
+            stage = f"第 {i}/{len(videos)} 集"
+            progress(f"{stage} · 开始分析", None)
+            log("main", f"[{i}/{len(videos)}] {video.name}：开始分析")
+
+            def analysis_progress(message):
+                progress(f"{stage} · {message}", None)
+                log("main", f"{video.name}：{message}")
+            try:
+                analysis = analyze_video(
+                    video,
+                    Path(temporary) / str(i),
+                    whisper_model_size=req.whisper_model,
+                    include_transcript=(req.mode == MODE_WITH_TRANSCRIPT),
+                    on_progress=analysis_progress,
+                )
+            except Exception as e:  # one bad video must not abort the work
+                failed += 1
+                log("main", f"[{i}/{len(videos)}] {video.name}：失败 — {e}")
+                continue
+            if should_stop():
+                break
+            ok += 1
+            log("main", f"[{i}/{len(videos)}] {video.name}：完成，{len(analysis.scenes)} 个场景")
+            progress(f"{stage} · 生成交付内容", None)
+            if req.deliver_report:
+                try:
+                    path = export_analysis_docx(analysis, out_dir / f"{video.stem}_分镜分析.docx", title=f"{video.stem} 分镜分析")
+                    log("delivery", f"分镜分析报告已生成：{path.name}")
+                except Exception as e:
+                    log("delivery", f"{video.stem} 分镜分析报告生成失败 — {e}")
+            if req.deliver_clips and not video_mode:
+                _deliver_clips(video, analysis, out_dir, log, should_stop)
+            if req.deliver_engineering and not should_stop():
+                try:
+                    episode = workbench.export_episode(engineering_dir, i, video, analysis, client, log, should_stop)
+                    if episode is not None:
+                        episodes.append(episode)
+                except Exception as exc:
+                    log("delivery", f"{video.name}：分镜工程图生成失败 — {exc}")
+
+    if episodes and not should_stop():
+        try:
+            path = workbench.export_index(engineering_dir, req.title, episodes)
+            log("delivery", f"分镜工程图已生成：{path}（{len(episodes)} 集）")
+        except Exception as exc:
+            log("delivery", f"分镜工程图索引生成失败 — {exc}")
+
+    if req.deliver_cost and not video_mode and not should_stop():
+        try:
+            entries = cost_service.list_entries()
+            path = export_cost_docx(
+                entries, out_dir / f"{_safe_name(req.title)}_成本配置报告.docx",
+                template_path=req.cost_template_path,
+            )
+            log("delivery", f"成本配置报告已生成：{path.name}（共 {len(entries)} 笔记账）")
+        except Exception as e:
+            log("delivery", f"成本报表生成失败 — {e}")
+
+    if req.deliver_storyboard and not should_stop():
+        _deliver_ai_storyboard(req, out_dir, log)
+
+    return ok, failed
+
+
+def _deliver_ai_storyboard(req: WorkRequest, out_dir: Path, log: LogFn) -> None:
+    from .ai_storyboard.routing import chat_client
+    log("delivery", "AI 分镜脚本：开始生成（个人 Key 优先，否则使用后台内置模型）")
+    try:
+        client = chat_client()
+        board = generate_storyboard(client, req.title)
+    except ProviderError as e:
+        log("delivery", f"AI 分镜脚本生成失败 — {e}")
+        return
+    lines = [f"# {board.title}", "", f"生成时间：{datetime.datetime.now():%Y-%m-%d %H:%M}", ""]
+    for s in board.scenes:
+        lines += [f"## 分镜 {s.index}", f"- 旁白：{s.narration}", f"- 画面：{s.visual_prompt}", ""]
+    path = out_dir / f"AI分镜_{_safe_name(req.title)}.md"
+    path.write_text("\n".join(lines), encoding="utf-8")
+    log("delivery", f"AI 分镜脚本已生成：{path.name}（{len(board.scenes)} 镜）")
+
+
+def _deliver_clips(video: Path, analysis, out_dir: Path, log: LogFn, should_stop) -> None:
+    clips_dir = out_dir / "切片" / video.stem
+    scenes = [s for s in analysis.scenes if s.end - s.start >= MIN_CLIP_SECONDS]
+    skipped = len(analysis.scenes) - len(scenes)
+    log("delivery", f"{video.stem}：按分镜切片，共 {len(scenes)} 段" + (f"（跳过 {skipped} 段过短镜头）" if skipped else ""))
+    done = 0
+    for n, scene in enumerate(scenes, start=1):
+        if should_stop():
+            break
+        target = clips_dir / f"{video.stem}_镜头{n:03d}.mp4"
+        try:
+            cut_clip(video, target, scene.start, scene.end)
+            done += 1
+        except Exception as e:
+            log("delivery", f"{target.name} 切片失败 — {getattr(e, 'stderr', None) or e}")
+    log("delivery", f"{video.stem}：切片完成 {done}/{len(scenes)} 段 → {clips_dir}")

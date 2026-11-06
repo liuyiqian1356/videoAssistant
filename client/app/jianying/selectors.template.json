@@ -1,0 +1,9 @@
+{
+  "_readme": "占位模板，所有字符串都是猜测，不是从真实剪映窗口里抓出来的。拿到 Windows+剪映环境后，用 diagnostics.dump_window_tree() 或微软的 Accessibility Insights for Windows 工具打开真实窗口，把这里每一项换成真实的 control name/auto_id，删掉这个 _readme 字段。",
+  "main_window_title": "剪映专业版",
+  "new_project_button": {"control_type": "Button", "name": "开始创作"},
+  "import_media_button": {"control_type": "Button", "name": "导入"},
+  "timeline_panel": {"control_type": "Pane", "name": "时间线"},
+  "export_button": {"control_type": "Button", "name": "导出"},
+  "export_confirm_button": {"control_type": "Button", "name": "导出"}
+}
