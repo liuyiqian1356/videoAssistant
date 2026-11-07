@@ -131,7 +131,23 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
     png = page.with_name("master.png")
     rendered = False
     try:
-        ready = "document.fonts.status === 'loaded' && Array.from(document.images).every(img => img.complete && img.naturalWidth)"
+        ready = """(() => {
+          if (document.fonts.status !== 'loaded') return false;
+          window.__captureImageRetries ||= new WeakMap();
+          return Array.from(document.images).every(img => {
+            if (img.complete && img.naturalWidth) return true;
+            if (img.complete && !img.naturalWidth) {
+              const attempts = window.__captureImageRetries.get(img) || 0;
+              if (attempts < 2) {
+                window.__captureImageRetries.set(img, attempts + 1);
+                const url = new URL(img.src);
+                url.searchParams.set('capture_retry', attempts + 1);
+                img.src = url.href;
+              }
+            }
+            return false;
+          });
+        })()"""
         with serve_directory(root) as base:
             rendered = capture_png(base + "/" + quote(page.relative_to(root).as_posix()), png,
                                    should_stop, ready=ready, full_page=True)

@@ -106,6 +106,7 @@ capture().catch(error => { console.error("失败阶段：" + stage + "；" + err
 def serve_directory(root):
     """Serve an explicit output tree on loopback, avoiding Windows file:// and mapped-drive restrictions."""
     class QuietHandler(SimpleHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
         def log_message(self, *_args):
             pass
 
@@ -113,7 +114,11 @@ def serve_directory(root):
             self.send_error(403)
             return None
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(Path(root).resolve())))
+    class CaptureHTTPServer(ThreadingHTTPServer):
+        request_queue_size = 64
+        daemon_threads = True
+
+    server = CaptureHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(Path(root).resolve())))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
