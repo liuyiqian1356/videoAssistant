@@ -1,6 +1,16 @@
 Third party notices for 视频助手
 ================================
 
+Chromium headless runtime (Windows)
+-----------------------------------
+The Windows package includes the unmodified Chrome for Testing headless
+shell 157.0.8103.38 from Google's official distribution. All runtime
+resources and third-party notices are included in chromium/ inside the EXE.
+Full license text: chromium/LICENSE.headless_shell.
+Upstream: https://github.com/GoogleChromeLabs/chrome-for-testing
+Version, original download URL and archive SHA-256 are recorded in
+chromium/runtime.json. Chromium is a separately launched companion process.
+
 FFmpeg command-line tools (ffmpeg.exe and ffprobe.exe)
 ------------------------------------------------------
 The Windows build includes unmodified FFmpeg binaries from the BtbN

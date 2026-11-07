@@ -14,6 +14,8 @@ __pycache__/
 /client/dist/
 /client/server_url.txt
 /client/vendor/ffmpeg/
+/client/vendor/chromium/win64/
+/client/vendor/chromium/*.zip
 /client/vendor/fablecut/node/*
 !/client/vendor/fablecut/node/LICENSE
 /server/bin/

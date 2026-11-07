@@ -1,4 +1,4 @@
-"""Capture a local page using an installed Chromium browser and the bundled Node."""
+"""Capture local delivery pages using a private Chromium runtime and Node."""
 from __future__ import annotations
 
 import os
@@ -7,12 +7,16 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
+import datetime
 from pathlib import Path
 
 from PIL import Image
 
 from .fablecut_service import _node_environment, _node_executable
-from .process_utils import hidden_process_options
+from .process_utils import hidden_process_options, external_popen
+
+_CAPTURE_LOCK = threading.Lock()
 
 
 _CAPTURE = r"""
@@ -86,6 +90,17 @@ capture().catch(error => { console.error(error.message); process.exit(1); });
 
 
 def _browser() -> str:
+    if sys.platform == "win32":
+        roots = []
+        if getattr(sys, "_MEIPASS", None):
+            roots.append(Path(sys._MEIPASS) / "chromium")
+        roots.append(Path(__file__).resolve().parents[1] / "vendor/chromium/win64")
+        for root in roots:
+            candidate = root / "chrome-headless-shell.exe"
+            if candidate.is_file():
+                return str(candidate)
+        if getattr(sys, "frozen", False):
+            raise FileNotFoundError("内置 Chromium 截图内核缺失，请重新安装完整版本。")
     names = ("msedge", "google-chrome", "chromium", "chromium-browser")
     paths = [Path(found) for name in names if (found := shutil.which(name))]
     if sys.platform == "darwin":
@@ -105,6 +120,36 @@ def _browser() -> str:
 
 
 def capture_png(url, target, should_stop, *, ready, prepare="", full_page=False):
+    # Engineering and editor screenshots can be requested concurrently. Keep
+    # their browser lifetimes separate to avoid exhausting a Windows VM's RAM.
+    while not _CAPTURE_LOCK.acquire(timeout=.2):
+        if should_stop():
+            return False
+    try:
+        return _capture_png(url, target, should_stop, ready=ready, prepare=prepare, full_page=full_page)
+    finally:
+        _CAPTURE_LOCK.release()
+
+
+def _browser_environment():
+    env = _node_environment()
+    if getattr(sys, "frozen", False) and getattr(sys, "_MEIPASS", None):
+        root = Path(sys._MEIPASS).resolve()
+        paths = []
+        for entry in env.get("PATH", "").split(os.pathsep):
+            if not entry:
+                continue
+            try:
+                if Path(entry.strip('"')).resolve().is_relative_to(root):
+                    continue
+            except (OSError, ValueError):
+                pass
+            paths.append(entry)
+        env["PATH"] = os.pathsep.join(paths)
+    return env
+
+
+def _capture_png(url, target, should_stop, *, ready, prepare="", full_page=False):
     """Return False on cancellation. Publish the PNG only after validating it."""
     if should_stop():
         return False
@@ -113,27 +158,29 @@ def capture_png(url, target, should_stop, *, ready, prepare="", full_page=False)
         profile = Path(folder) / "browser"
         port_file = profile / "DevToolsActivePort"
         image_path = Path(folder) / "capture.png"
-        with (Path(folder) / "capture.log").open("w+", encoding="utf-8") as log:
-            chrome = subprocess.Popen(
+        with (Path(folder) / "capture.log").open("w+", encoding="utf-8", errors="replace") as log, \
+                (Path(folder) / "browser.log").open("w+", encoding="utf-8", errors="replace") as browser_log:
+            chrome = external_popen(
                 [browser, "--headless=new", "--disable-background-networking", "--no-first-run",
-                 "--no-default-browser-check", "--remote-debugging-port=0",
+                 "--no-default-browser-check", "--disable-gpu", "--log-level=2",
+                 "--autoplay-policy=no-user-gesture-required", "--remote-debugging-port=0",
                  f"--user-data-dir={profile}", "about:blank"],
-                env=_node_environment(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                env=_browser_environment(), stdin=subprocess.DEVNULL, stdout=browser_log, stderr=browser_log,
                 **hidden_process_options(),
             )
             worker = None
             try:
-                worker = subprocess.Popen(
+                worker = external_popen(
                     [node, "-e", _CAPTURE, "--", str(port_file), url, prepare, ready,
                      str(image_path), str(int(full_page))],
-                    env=_node_environment(), stdout=log, stderr=log, **hidden_process_options(),
+                    env=_browser_environment(), stdin=subprocess.DEVNULL, stdout=log, stderr=log, **hidden_process_options(),
                 )
                 deadline = time.monotonic() + 65
                 while worker.poll() is None:
                     if should_stop():
                         return False
                     if chrome.poll() is not None:
-                        raise RuntimeError("截图浏览器提前退出")
+                        raise RuntimeError(f"截图浏览器提前退出，退出码 {chrome.returncode}")
                     if time.monotonic() >= deadline:
                         raise RuntimeError("等待截图超时")
                     time.sleep(0.15)
@@ -157,6 +204,24 @@ def capture_png(url, target, should_stop, *, ready, prepare="", full_page=False)
                 finally:
                     pending.unlink(missing_ok=True)
                 return True
+            except Exception as exc:
+                details = []
+                for stream in (browser_log, log):
+                    stream.flush()
+                    stream.seek(0)
+                    details.append(stream.read()[-3000:].strip())
+                report = (f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n"
+                          f"Browser: {browser}\n{exc}\n" + "\n".join(details) + "\n\n")
+                diagnostic = target.parent / ".browser-capture-errors.log"
+                try:
+                    diagnostic.parent.mkdir(parents=True, exist_ok=True)
+                    with diagnostic.open("a", encoding="utf-8") as output:
+                        output.write(report)
+                    hint = f"；诊断日志：{diagnostic}"
+                except OSError:
+                    hint = ""
+                detail = next((item for item in reversed(details) if item), "")
+                raise RuntimeError(f"{exc}；{detail[-1000:]}{hint}") from exc
             finally:
                 for process in (worker, chrome):
                     if process is not None and process.poll() is None:

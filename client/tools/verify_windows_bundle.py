@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+import json
 import subprocess
 import tempfile
 from pathlib import Path
@@ -34,6 +35,10 @@ def main() -> int:
         "THIRD_PARTY_NOTICES.txt": find_entry("third_party_notices.txt", "licenses"),
         "ffmpeg-build-info.txt": find_entry("ffmpeg-build-info.txt", "licenses"),
         "GPLv3 LICENSE.txt": find_entry("license.txt", "licenses"),
+        "Chromium executable": find_entry("chrome-headless-shell.exe", "chromium"),
+        "Chromium ICU data": find_entry("icudtl.dat", "chromium"),
+        "Chromium resources": find_entry("headless_lib_data.pak", "chromium"),
+        "Chromium license": find_entry("license.headless_shell", "chromium"),
     }
     missing = [label for label, entry in required.items() if entry is None]
     if missing:
@@ -107,6 +112,18 @@ def main() -> int:
             print(f"Bundled ffprobe failed to read the smoke video:\n{probe.stderr[-1000:]}", file=sys.stderr)
             return 1
     print("FFmpeg/ffprobe launch and libx264 encoder check passed")
+    # Exercise the actual frozen process, including PyInstaller's DLL setup,
+    # browser launch, media decoding, and the real FableCut editor.
+    output = exe.parent / "capture-smoke"
+    output.mkdir(exist_ok=True)
+    result_path = output / "result.json"
+    result_path.unlink(missing_ok=True)
+    smoke = subprocess.run([str(exe.resolve()), "--screenshot-self-test", str(output.resolve())], timeout=240)
+    report = json.loads(result_path.read_text(encoding="utf-8")) if result_path.exists() else {}
+    if smoke.returncode or not report.get("success"):
+        print("Frozen screenshot self-test failed: " + json.dumps(report, ensure_ascii=False), file=sys.stderr)
+        return 1
+    print("Frozen Chromium engineering + actual FableCut video screenshots passed")
     print(f"Verified onefile EXE: {exe} ({exe.stat().st_size:,} bytes)")
     return 0
 

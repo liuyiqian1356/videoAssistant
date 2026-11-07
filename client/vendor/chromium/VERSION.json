@@ -1,0 +1,8 @@
+{
+  "version": "157.0.8103.38",
+  "platform": "win64",
+  "binary": "chrome-headless-shell",
+  "url": "https://storage.googleapis.com/chrome-for-testing-public/157.0.8103.38/win64/chrome-headless-shell-win64.zip",
+  "sha256": "1ff4540855478ba0848e03f1ef8d455f77d058b38285df91bc34273788a73446",
+  "source": "https://googlechromelabs.github.io/chrome-for-testing/"
+}

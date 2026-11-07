@@ -16,6 +16,7 @@ set "PATH=%CD%\.venv-win\Scripts;%PATH%"
 python -m pip install --upgrade pip || goto :fail
 python -m pip install -r requirements.txt pyinstaller pywinauto || goto :fail
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\prepare_ffmpeg.ps1 || goto :fail
+python -X utf8 tools\prepare_chromium.py || goto :fail
 
 for /f "usebackq delims=" %%V in (`python tools\bump_version.py --current`) do set "APP_VERSION=%%V"
 if not defined APP_VERSION goto :fail
@@ -39,6 +40,7 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed --name "%APP_NAME
   --collect-submodules app ^
   --collect-data app.jianying ^
   --add-data "app\assets\fonts;app/assets/fonts" ^
+  --add-data "vendor\chromium\win64;chromium" ^
   --add-data "server_url.txt:." ^
   launcher.py
 set "BUILD_EXIT=%ERRORLEVEL%"
