@@ -118,18 +118,24 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
     page.parent.mkdir(parents=True, exist_ok=True)
     page.write_text(_episode_html(episode), encoding="utf-8")
     png = page.with_name("master.png")
+    rendered = False
     try:
         ready = "document.fonts.status === 'loaded' && Array.from(document.images).every(img => img.complete && img.naturalWidth)"
-        if capture_png(page.resolve().as_uri(), png, should_stop, ready=ready, full_page=True):
-            published = root.parent / f"AI分镜工程图_第{number:04d}集.png"
-            with tempfile.TemporaryDirectory(dir=root.parent) as temporary:
-                staged = Path(temporary) / published.name
-                shutil.copyfile(png, staged)
-                staged.replace(published)
-            episode["renderPath"] = png.relative_to(root).as_posix()
-            log("delivery", f"{video.name}：工程图 PNG 已生成：{png}")
+        rendered = capture_png(page.resolve().as_uri(), png, should_stop, ready=ready, full_page=True)
+        episode["renderBackend"] = "browser"
     except Exception as exc:
-        log("delivery", f"{video.name}：工程图 PNG 渲染失败，已保留网页 — {exc}")
+        log("delivery", f"{video.name}：浏览器渲染失败，改用本地工程图渲染 — {exc}")
+        from .workbench_render import render_episode_png
+        rendered = render_episode_png(episode, root, png, should_stop)
+        episode["renderBackend"] = "local"
+    if rendered and not should_stop():
+        published = root.parent / f"AI分镜工程图_第{number:04d}集.png"
+        with tempfile.TemporaryDirectory(dir=root.parent) as temporary:
+            staged = Path(temporary) / published.name
+            shutil.copyfile(png, staged)
+            staged.replace(published)
+        episode["renderPath"] = png.relative_to(root).as_posix()
+        log("delivery", f"{video.name}：工程图 PNG 已生成：{published}")
     return episode
 
 

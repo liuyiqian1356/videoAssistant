@@ -50,7 +50,7 @@ def _node_executable() -> str:
             continue
         try:
             result = subprocess.run([str(candidate), "--version"], capture_output=True,
-                                    text=True, timeout=3, check=True, env=_node_environment(),
+                                    text=True, encoding="utf-8", errors="replace", timeout=3, check=True, env=_node_environment(),
                                     **hidden_process_options())
             if int(result.stdout.strip().lstrip("v").split(".")[0]) < 18:
                 raise ValueError("需要 Node.js 18 或更高版本")

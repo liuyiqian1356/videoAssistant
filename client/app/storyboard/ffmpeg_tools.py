@@ -23,6 +23,7 @@ def run_ffmpeg(args: list[str]) -> subprocess.CompletedProcess:
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8", errors="replace",
             **hidden_process_options(),
         )
     except FileNotFoundError as e:
@@ -41,6 +42,7 @@ def probe_duration_seconds(path: Path) -> float:
             check=True,
             capture_output=True,
             text=True,
+            encoding="utf-8", errors="replace",
             **hidden_process_options(),
         )
     except FileNotFoundError as e:

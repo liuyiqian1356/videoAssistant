@@ -74,7 +74,7 @@ def probe(path: Path) -> dict:
     result = subprocess.run(
         [executable("ffprobe"), "-v", "error", "-show_entries",
          "format=duration:stream=codec_type,width,height", "-of", "json", str(path)],
-        capture_output=True, text=True, check=True, **hidden_process_options(),
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, **hidden_process_options(),
     )
     data = json.loads(result.stdout)
     videos = [s for s in data.get("streams", []) if s.get("codec_type") == "video"]

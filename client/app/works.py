@@ -35,6 +35,7 @@ from .storyboard import package_assets, workbench
 from .storyboard.ffmpeg_tools import cut_clip, probe_duration_seconds
 from .storyboard.export import export_docx as export_analysis_docx
 from .storyboard.pipeline import analyze_video
+from .storyboard.models import VideoAnalysis
 
 MIN_CLIP_SECONDS = 0.5  # shorter "scenes" are detector flicker, not usable clips
 
@@ -68,10 +69,10 @@ class WorkRequest:
     whisper_model: str = "small"
     deliver_report: bool = True
     deliver_cost: bool = False
-    deliver_storyboard: bool = False
+    deliver_storyboard: bool = True
     deliver_clips: bool = False
     deliver_poster: bool = False
-    deliver_engineering: bool = False
+    deliver_engineering: bool = True
     cost_template_path: Path | None = None
     video_settings: VideoSettings | None = None
     deliver_editor_capture: bool = False
@@ -119,6 +120,9 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
             identity = generate_work_identity(req.input_dir, req.title, videos, should_stop, log)
         except Exception as exc:
             log("main", f"生成新剧名失败 — {exc}")
+            if req.deliver_storyboard:
+                log("delivery", f"AI 分镜脚本未执行：作品预处理失败 — {exc}。"
+                    "若提示模型未配置或不可用，请检查 AI 服务配置中的文字模型及后台内置模型状态。")
             return 0, len(videos)
         if identity is None or should_stop():
             return 0, 0
@@ -268,6 +272,7 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
 
     client = None
     if req.deliver_engineering and not should_stop():
+        log("delivery", f"AI 分镜工程图任务已启用：{out_dir / 'AI分镜工程图'}")
         from .ai_storyboard.routing import vision_client
         try:
             client = vision_client()
@@ -290,6 +295,7 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
             def analysis_progress(message):
                 progress(f"{stage} · {message}", None)
                 log("main", f"{video.name}：{message}")
+            analysis_ok = True
             try:
                 analysis = analyze_video(
                     video,
@@ -301,20 +307,29 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
             except Exception as e:  # one bad video must not abort the work
                 failed += 1
                 log("main", f"[{i}/{len(videos)}] {video.name}：失败 — {e}")
-                continue
+                if not req.deliver_engineering or should_stop():
+                    continue
+                try:
+                    analysis = VideoAnalysis(video, probe_duration_seconds(video), [], [])
+                    analysis_ok = False
+                    log("delivery", f"{video.name}：场景分析失败，继续直接抽取关键帧生成工程图")
+                except Exception as exc:
+                    log("delivery", f"{video.name}：无法读取视频，工程图生成失败 — {exc}")
+                    continue
             if should_stop():
                 break
-            ok += 1
-            log("main", f"[{i}/{len(videos)}] {video.name}：完成，{len(analysis.scenes)} 个场景")
+            if analysis_ok:
+                ok += 1
+                log("main", f"[{i}/{len(videos)}] {video.name}：完成，{len(analysis.scenes)} 个场景")
             progress(f"{stage} · 生成交付内容", None)
-            if req.deliver_report:
+            if req.deliver_report and analysis_ok:
                 try:
                     report_title = f"{_safe_name(req.title)}-第{i}集" if video_mode else video.stem
                     path = export_analysis_docx(analysis, out_dir / f"{report_title}_分镜分析.docx", title=f"{report_title} 分镜分析")
                     log("delivery", f"分镜分析报告已生成：{path.name}")
                 except Exception as e:
                     log("delivery", f"{video.stem} 分镜分析报告生成失败 — {e}")
-            if req.deliver_clips and not video_mode:
+            if req.deliver_clips and not video_mode and analysis_ok:
                 _deliver_clips(video, analysis, out_dir, log, should_stop)
             if req.deliver_engineering and not should_stop():
                 try:
@@ -350,9 +365,14 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
 
 def _deliver_ai_storyboard(req: WorkRequest, out_dir: Path, log: LogFn) -> None:
     from .ai_storyboard.routing import chat_client
-    log("delivery", "AI 分镜脚本：开始生成（个人 Key 优先，否则使用后台内置模型）")
     try:
         client = chat_client()
+    except ProviderError as exc:
+        log("delivery", f"AI 分镜脚本不可用 — {exc}。"
+            "请在「AI 服务配置」配置可用的文字模型，或由管理员启用后台内置文字模型；本次跳过脚本生成。")
+        return
+    log("delivery", "AI 分镜脚本：开始生成（个人 Key 优先，否则使用后台内置模型）")
+    try:
         board = generate_storyboard(client, req.title)
     except ProviderError as e:
         log("delivery", f"AI 分镜脚本生成失败 — {e}")

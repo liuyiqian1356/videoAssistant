@@ -3,12 +3,26 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
 from .poster import compose_poster, select_theme_frame
+
+SYNOPSIS_LIMIT = 100
+
+
+def limit_synopsis(text):
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= SYNOPSIS_LIMIT:
+        return text
+    prefix = text[:SYNOPSIS_LIMIT - 1]
+    boundary = max(prefix.rfind(mark) for mark in "。！？!?")
+    if boundary >= 50:
+        return prefix[:boundary + 1]
+    return prefix.rstrip("，、；：,;: ") + "…"
 
 
 def read_text(folder, name):
@@ -23,7 +37,7 @@ def read_text(folder, name):
 
 
 def export_metadata(source, target, title, videos, *, synopsis=""):
-    synopsis = synopsis or read_text(source, "简介.txt")
+    synopsis = limit_synopsis(synopsis or read_text(source, "简介.txt"))
     count = read_text(source, "集数.txt") or str(len(videos))
     fallback = f"《{title}》。本次交付包含 {len(videos)} 个源视频，剧情简介待补充。"
     for name, value in (("简介.txt", synopsis or fallback), ("集数.txt", count)):

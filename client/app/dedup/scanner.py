@@ -20,7 +20,7 @@ def extract_frame(video_path: Path, out_image: Path, at_seconds: float) -> None:
     subprocess.run(
         [executable("ffmpeg"), "-y", "-loglevel", "error", "-ss", str(at_seconds),
          "-i", str(video_path), "-frames:v", "1", str(out_image)],
-        check=True, capture_output=True, text=True, **hidden_process_options(),
+        check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **hidden_process_options(),
     )
 
 
@@ -60,7 +60,7 @@ def probe_duration(path: Path) -> float:
     result = subprocess.run(
         [executable("ffprobe"), "-v", "error", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
-        check=True, capture_output=True, text=True, **hidden_process_options(),
+        check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **hidden_process_options(),
     )
     duration = float(result.stdout.strip())
     if duration <= 0:
