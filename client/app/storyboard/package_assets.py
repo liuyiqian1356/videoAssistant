@@ -47,12 +47,15 @@ def export_metadata(source, target, title, videos, *, synopsis=""):
     return read_text(target, "简介.txt"), read_text(target, "集数.txt")
 
 
-def export_poster(source, target, title, synopsis, video, log, should_stop, *, reuse_source=True, videos=None):
+def export_poster(source, target, title, synopsis, video, log, should_stop, *, reuse_source=True, videos=None, force=False, require_ai=False):
     output = target / "海报.jpg"
     marker = target / ".poster-meta.json"
-    signature = {"styleVersion": 3, "title": title}
+    signature = {"styleVersion": 4, "title": title}
     try:
-        if output.is_file() and json.loads(marker.read_text(encoding="utf-8")) == signature:
+        cached = json.loads(marker.read_text(encoding="utf-8")) if output.is_file() and marker.is_file() else {}
+        if not force and output.is_file() and all(cached.get(k)==v for k,v in signature.items()):
+            if require_ai and cached.get("aiComplete") is False:
+                raise RuntimeError("此前 AI 海报生成失败，已保留替代海报，请点击修复重试")
             log("delivery", f"保留已有主题海报：{output.name}")
             return
     except (OSError, ValueError):
@@ -63,11 +66,13 @@ def export_poster(source, target, title, synopsis, video, log, should_stop, *, r
                   if path.is_file() and path.suffix.lower() in {".jpg", ".jpeg", ".jgp", ".png", ".webp"}
                   and path.stem in {"海报", "封面", "交付海报", "主题图", title}), None)
     image = None
+    ai_error = None
     if cover:
         if not reuse_source and cover.stem != "主题图":
             from ..ai_storyboard.routing import image_client
             try:
                 client = image_client()
+                log("delivery", f"AI 海报模型：{getattr(client, 'model', '后台内置')}")
                 if getattr(client, "supports_reference_image", False):
                     data = client.generate(
                         "将参考海报改为无字影视主题画面，保留主要人物外形、服饰、人物关系和核心道具。"
@@ -79,6 +84,7 @@ def export_poster(source, target, title, synopsis, video, log, should_stop, *, r
                     with Image.open(io.BytesIO(data)) as original:
                         image = compose_poster(original, title, layout_ready=True)
             except Exception as exc:
+                ai_error = exc
                 log("delivery", f"主题海报重绘不可用，保留主题素材排版 — {exc}")
         if image is None:
             with Image.open(cover) as original:
@@ -88,7 +94,9 @@ def export_poster(source, target, title, synopsis, video, log, should_stop, *, r
     elif synopsis and "剧情简介待补充" not in synopsis:
         from ..ai_storyboard.routing import image_client
         try:
-            data = image_client().generate(
+            client = image_client()
+            log("delivery", f"AI 海报模型：{getattr(client, 'model', '后台内置')}")
+            data = client.generate(
                 "创作高品质竖版影视宣传海报的无字主题主视觉，人物关系和故事冲突鲜明，电影级光影，"
                 "主角中景或全身，结合标志性场景和关键道具，多层次构图。人物放在画面中下部，"
                 "顶部仍有真实场景细节，文字会直接叠在画面上，禁止纯色背景、标题色块和刻意留白。"
@@ -101,6 +109,7 @@ def export_poster(source, target, title, synopsis, video, log, should_stop, *, r
                 image = compose_poster(original, title, layout_ready=True)
             log("delivery", "AI 主题画面已生成，已完成艺术标题排版")
         except Exception as exc:
+            ai_error = exc
             log("delivery", f"AI 海报不可用，改为多场景选取主题画面 — {exc}")
     if image is None:
         theme = select_theme_frame(videos or [video], should_stop, log, title=title, synopsis=synopsis)
@@ -115,6 +124,8 @@ def export_poster(source, target, title, synopsis, video, log, should_stop, *, r
         image.save(staged, format="JPEG", quality=95)
         staged.replace(output)
         metadata = Path(temporary) / marker.name
-        metadata.write_text(json.dumps(signature, ensure_ascii=False), encoding="utf-8")
+        metadata.write_text(json.dumps(dict(signature, aiComplete=ai_error is None), ensure_ascii=False), encoding="utf-8")
         metadata.replace(marker)
     log("delivery", f"主题海报已交付：{output.name}")
+    if require_ai and ai_error is not None:
+        raise RuntimeError(f"AI 海报失败（已保留替代海报，可修复重试）— {ai_error}") from ai_error

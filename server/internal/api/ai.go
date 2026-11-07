@@ -4,16 +4,18 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"license-mvp/server/internal/aiconfig"
 	"license-mvp/server/internal/store"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
 
 var aiSlots = make(chan struct{}, 4)
-var aiHTTP = &http.Client{Timeout: 150 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+var aiHTTP = &http.Client{Timeout: 330 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
 
 type aiRequest struct {
 	Token     string   `json:"token"`
@@ -58,7 +60,7 @@ func (s *Server) AIConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 503, map[string]string{"message": "AI 配置读取失败"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"text": aiconfig.Public(c.Text), "image": aiconfig.Public(c.Image), "vision": aiconfig.Public(c.Vision)})
+	writeJSON(w, 200, map[string]any{"text": aiconfig.Public(aiconfig.Resolve(c, c.Text)), "image": aiconfig.Public(aiconfig.Resolve(c, c.Image)), "vision": aiconfig.Public(aiconfig.Resolve(c, c.Vision))})
 }
 func (s *Server) AIGenerate(w http.ResponseWriter, r *http.Request) {
 	q, card, ok := s.aiAuth(w, r)
@@ -107,6 +109,7 @@ func (s *Server) AIGenerate(w http.ResponseWriter, r *http.Request) {
 	if q.Kind == "vision" {
 		m = c.Vision
 	}
+	m = aiconfig.Resolve(c, m)
 	if !m.Enabled || m.APIKey == "" || m.Model == "" {
 		writeJSON(w, 503, map[string]string{"message": "后台尚未启用该内置模型，请配置个人 API Key 或联系管理员"})
 		return
@@ -116,8 +119,13 @@ func (s *Server) AIGenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	endpoint := "https://ark.cn-beijing.volces.com/api/v3"
-	if m.Provider == "deepseek" {
+	switch m.Provider {
+	case "deepseek":
 		endpoint = "https://api.deepseek.com"
+	case "openai":
+		endpoint = "https://api.openai.com/v1"
+	case "minimax":
+		endpoint = "https://api.minimax.cn/v1"
 	}
 	var body map[string]any
 	if q.Kind != "image" {
@@ -129,14 +137,36 @@ func (s *Server) AIGenerate(w http.ResponseWriter, r *http.Request) {
 				content = append(content, map[string]any{"type": "image_url", "image_url": map[string]string{"url": image}})
 			}
 			body["messages"] = []map[string]any{{"role": "system", "content": q.System}, {"role": "user", "content": content}}
-			body["thinking"] = map[string]string{"type": "disabled"}
+			if m.Provider == "volcengine" {
+				body["thinking"] = map[string]string{"type": "disabled"}
+			}
+		}
+		if m.Provider == "openai" {
+			delete(body, "max_tokens")
+			body["max_completion_tokens"] = 4096
+		}
+		if m.Provider == "minimax" {
+			body["max_tokens"] = 8192
 		}
 		if m.Provider == "deepseek" {
 			body["thinking"] = map[string]string{"type": "disabled"}
 		}
 	} else {
 		endpoint += "/images/generations"
-		body = map[string]any{"model": m.Model, "prompt": q.Prompt, "size": imageSize(m.Size), "response_format": "b64_json", "stream": false}
+		body = map[string]any{"model": m.Model, "prompt": q.Prompt, "size": imageSize(m.Size), "response_format": "b64_json"}
+		if m.Provider == "volcengine" {
+			body["response_format"] = "url"
+		}
+		if m.Provider == "openai" {
+			delete(body, "response_format")
+			if m.Size == "" || m.Size == "2048x2048" || m.Size == "2K" || m.Size == "4K" {
+				body["size"] = "1024x1536"
+			}
+		}
+		if m.Provider == "minimax" {
+			endpoint = strings.TrimSuffix(endpoint, "/images/generations") + "/image_generation"
+			body = map[string]any{"model": m.Model, "prompt": q.Prompt, "aspect_ratio": "3:4", "response_format": "base64", "n": 1}
+		}
 	}
 	b, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, bytes.NewReader(b))
@@ -153,12 +183,35 @@ func (s *Server) AIGenerate(w http.ResponseWriter, r *http.Request) {
 	}
 	defer response.Body.Close()
 	if response.StatusCode != 200 {
-		writeJSON(w, 502, map[string]string{"message": "AI 服务拒绝请求，请联系管理员检查模型、密钥、额度和模型权限"})
+		writeJSON(w, 502, map[string]string{"message": upstreamError(response, m)})
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(response.Body, (24<<20)+1))
 	if err != nil || len(raw) > 24<<20 {
 		writeJSON(w, 502, map[string]string{"message": "AI 返回内容过大或读取失败"})
+		return
+	}
+	if q.Kind == "image" && m.Provider == "minimax" {
+		var image struct {
+			Data struct {
+				Images []string `json:"image_base64"`
+				Legacy []string `json:"image_base64s"`
+			} `json:"data"`
+			Base struct {
+				Code int `json:"status_code"`
+			} `json:"base_resp"`
+		}
+		if json.Unmarshal(raw, &image) == nil && image.Base.Code == 0 {
+			images := image.Data.Images
+			if len(images) == 0 {
+				images = image.Data.Legacy
+			}
+			if len(images) > 0 && images[0] != "" {
+				writeJSON(w, 200, map[string]string{"b64_json": images[0]})
+				return
+			}
+		}
+		writeJSON(w, 502, map[string]string{"message": "MiniMax 图片返回异常，请检查图片模型和额度"})
 		return
 	}
 	var payload struct {
@@ -169,6 +222,7 @@ func (s *Server) AIGenerate(w http.ResponseWriter, r *http.Request) {
 		} `json:"choices"`
 		Data []struct {
 			Image string `json:"b64_json"`
+			URL   string `json:"url"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(raw, &payload) != nil {
@@ -183,7 +237,47 @@ func (s *Server) AIGenerate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]string{"b64_json": payload.Data[0].Image})
 		return
 	}
+	if q.Kind == "image" && m.Provider == "volcengine" && len(payload.Data) > 0 && payload.Data[0].URL != "" {
+		u, err := url.Parse(payload.Data[0].URL)
+		if err != nil || !trustedImageURL(u) {
+			writeJSON(w, 502, map[string]string{"message": "图片服务返回了不可信的下载地址"})
+			return
+		}
+		download, err := http.NewRequestWithContext(r.Context(), http.MethodGet, u.String(), nil)
+		if err != nil {
+			writeJSON(w, 502, map[string]string{"message": "图片下载地址无效"})
+			return
+		}
+		downloadClient := *aiHTTP
+		downloadClient.Timeout = 60 * time.Second
+		response, err := downloadClient.Do(download)
+		if err != nil {
+			writeJSON(w, 502, map[string]string{"message": "主题图已生成，但图片下载失败，可修复重试"})
+			return
+		}
+		defer response.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(response.Body, (24<<20)+1))
+		if err != nil || response.StatusCode != 200 || len(data) == 0 || len(data) > 24<<20 {
+			writeJSON(w, 502, map[string]string{"message": "生成图片下载不完整或过大"})
+			return
+		}
+		writeJSON(w, 200, map[string]string{"b64_json": base64.StdEncoding.EncodeToString(data)})
+		return
+	}
 	writeJSON(w, 502, map[string]string{"message": "AI 未返回有效结果"})
+}
+
+func trustedImageURL(u *url.URL) bool {
+	if u.Scheme != "https" || u.User != nil || u.Port() != "" && u.Port() != "443" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, suffix := range []string{".volces.com", ".byteimg.com", ".bytecdn.cn", ".volccdn.com", ".volcengine.com"} {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func imageSize(s string) string {
@@ -191,4 +285,21 @@ func imageSize(s string) string {
 		return "2048x2048"
 	}
 	return s
+}
+
+// Return an actionable, bounded provider error without exposing credentials.
+func upstreamError(response *http.Response, m aiconfig.Model) string {
+	raw, _ := io.ReadAll(io.LimitReader(response.Body, 8192))
+	var payload struct {
+		Error struct {
+			Code    any    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(raw, &payload)
+	detail := strings.ReplaceAll(payload.Error.Message, m.APIKey, "[隐藏]")
+	if len(detail) > 500 {
+		detail = detail[:500]
+	}
+	return fmt.Sprintf("%s 模型 %s 请求失败（HTTP %d）：%s", m.Provider, m.Model, response.StatusCode, detail)
 }

@@ -156,7 +156,7 @@ class ConfigurationTests(unittest.TestCase):
             (source / "01.mp4").touch()
             req = works.WorkRequest(source, root / "output", "原剧名", mode=works.MODE_NORMAL)
             requests = []
-            def process(request, videos, output, *args):
+            def process(request, videos, output, *args, **kwargs):
                 requests.append((request.title, request.generated_synopsis, output.name))
                 return 1, 0
             with patch.object(works, "generate_work_identity", return_value=("御膳小厨成名记", "凭厨艺赢得新人生")), \

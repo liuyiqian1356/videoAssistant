@@ -190,3 +190,9 @@ MODELS = {'deepseek': [{'id': 'deepseek-flash',
              'name': 'o3',
              'input_modalities': ['text', 'image', 'pdf'],
              'output_modalities': ['text']}]}
+
+# Official MiniMax API model IDs, checked 2026-11-08.
+MODELS["minimax"] = [
+    {"id": "MiniMax-M3.1-Flash", "input_modalities": ["text", "image", "video"], "output_modalities": ["text"]},
+    {"id": "image-01", "input_modalities": ["text"], "output_modalities": ["image"]},
+]

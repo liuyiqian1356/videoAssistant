@@ -14,6 +14,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from .. import works
+from ..delivery_repair import pending_count, repair_pending, Journal
 from ..dedup.processor import VIDEO_MODES
 from ..dedup import settings_store
 from . import theme
@@ -53,6 +54,7 @@ class WorkPanel(ttk.Frame):
         self._log: list[tuple[str, str, str, str]] = []  # (time, work, channel, text)
         self._queue: queue.Queue = queue.Queue()
         self._running = False
+        self._repair_paths = []
         self._stop = threading.Event()
 
         self.grid_columnconfigure(0, weight=1)
@@ -77,12 +79,17 @@ class WorkPanel(ttk.Frame):
         self.run_btn.pack(side="left")
         self.stop_btn = ttk.Button(bar, text="停止", command=self.stop, state="disabled")
         self.stop_btn.pack(side="left", padx=(8, 0))
+        style = ttk.Style(self)
+        style.configure("Repair.TButton", foreground="#dc2626")
+        style.map("Repair.TButton", foreground=[("active", "#b91c1c"), ("!disabled", "#dc2626")])
+        self.repair_btn = ttk.Button(bar, text="修复", style="Repair.TButton", command=self.repair)
         self.progress_bar = ttk.Progressbar(bar, length=96, maximum=100)
         self.progress_bar.pack(side="right")
         ttk.Label(bar, textvariable=self.status_var, foreground=theme.MUTED).pack(
             side="left", fill="x", expand=True, padx=14)
 
-        self.in_var.trace_add("write", lambda *_: self._refresh_found())
+        self.in_var.trace_add("write", lambda *_: (self._refresh_found(), self._find_repairs()))
+        self.out_var.trace_add("write", lambda *_: self._find_repairs())
         self._sync_task_type()
 
     # ---- cards -----------------------------------------------------------------
@@ -354,6 +361,8 @@ class WorkPanel(ttk.Frame):
         self.filter_box.configure(values=[ALL_WORKS] + [r.title for r in requests])
 
         self._running = True
+        self._repair_paths = []
+        self.repair_btn.pack_forget()
         self._stop.clear()
         self.run_btn.config(state="disabled")
         self.stop_btn.config(state="normal")
@@ -377,6 +386,7 @@ class WorkPanel(ttk.Frame):
                         lambda ch, msg, w=req.title: self._queue.put(("log", (w, ch, msg))),
                         self._stop.is_set,
                         progress=report_progress,
+                        on_journal=lambda path: self._queue.put(("journal", path)),
                     )
                 except Exception as exc:
                     self._queue.put(("log", (req.title, "main", f"任务失败 — {exc}")))
@@ -385,6 +395,56 @@ class WorkPanel(ttk.Frame):
                 total_failed += failed
             self._queue.put(("done", (total_ok, total_failed)))
 
+        threading.Thread(target=worker, daemon=True).start()
+        self.after(100, self._drain)
+
+    def _find_repairs(self):
+        if self._running or not self.out_var.get().strip():
+            return
+        paths = []
+        for path in Path(self.out_var.get()).glob("*/.delivery-state.json"):
+            try:
+                source = Path(Journal(path).data["request"]["input_dir"])
+                selected = Path(self.in_var.get()).resolve()
+                if source == selected or (self.batch and source.parent == selected):
+                    paths.append(path)
+            except (OSError, ValueError, KeyError):
+                continue
+        self._repair_paths = paths
+        self._sync_repair_button()
+
+    def _sync_repair_button(self):
+        count = pending_count(self._repair_paths)
+        if count and not self._running:
+            self.repair_btn.config(text=f"修复（{count}）")
+            self.repair_btn.pack(side="left", after=self.stop_btn, padx=(8, 0))
+        else:
+            self.repair_btn.pack_forget()
+        return count
+
+    def repair(self):
+        if self._running or not pending_count(self._repair_paths):
+            return
+        paths = list(self._repair_paths)
+        self._running = True
+        self._stop.clear()
+        self.run_btn.config(state="disabled")
+        self.stop_btn.config(state="normal")
+        self.repair_btn.pack_forget()
+        self.status_var.set("正在修复失败步骤…")
+
+        def worker():
+            for path in paths:
+                if self._stop.is_set(): break
+                try:
+                    title = Journal(path).data["request"]["title"]
+                    repair_pending(path,
+                        lambda ch, msg, w=title: self._queue.put(("log", (w, ch, msg))),
+                        self._stop.is_set,
+                        lambda stage, percent: self._queue.put(("progress", (stage, percent))))
+                except Exception as exc:
+                    self._queue.put(("log", ("修复", "delivery", f"修复任务失败 — {exc}")))
+            self._queue.put(("repair_done", None))
         threading.Thread(target=worker, daemon=True).start()
         self.after(100, self._drain)
 
@@ -401,6 +461,17 @@ class WorkPanel(ttk.Frame):
                     work, channel, msg = payload
                     self._log.append((datetime.datetime.now().strftime("%H:%M:%S"), work, channel, msg))
                     self._append_if_visible(work, channel, self._log[-1])
+                elif kind == "journal":
+                    if payload not in self._repair_paths:
+                        self._repair_paths.append(payload)
+                elif kind == "repair_done":
+                    self._running = False
+                    self.run_btn.config(state="normal")
+                    self.stop_btn.config(state="disabled")
+                    self.progress_bar.stop()
+                    remaining = self._sync_repair_button()
+                    self.progress_bar.configure(mode="determinate", value=0 if remaining else 100)
+                    self.status_var.set(f"修复结束：仍有 {remaining} 个失败步骤" if remaining else "全部失败步骤已修复，交付内容已补全")
                 elif kind == "progress":
                     if self._stop.is_set():
                         continue
@@ -424,6 +495,9 @@ class WorkPanel(ttk.Frame):
                     self.progress_bar.configure(mode="determinate", value=0 if stopped or failed else 100)
                     state = "已停止" if stopped else "结束"
                     self.status_var.set(f"{state}：视频成功 {ok}，失败 {failed}")
+                    remaining = self._sync_repair_button()
+                    if remaining:
+                        self.status_var.set(self.status_var.get() + f" · 待修复 {remaining} 项")
         except queue.Empty:
             pass
         if self._running:

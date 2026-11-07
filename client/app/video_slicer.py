@@ -35,7 +35,7 @@ def _available(path: Path) -> Path:
 def slice_video(source: Path, output_root: Path, seconds: float,
                 prefix: str = "片段", category: str = "分镜",
                 should_stop: Callable[[], bool] = lambda: False,
-                on_piece: Callable[[Path], None] = lambda _path: None) -> list[Path]:
+                on_piece: Callable[[Path], None] = lambda _path: None, *, reuse_existing=False) -> list[Path]:
     if not math.isfinite(seconds) or not 0.5 <= seconds <= 3600:
         raise ValueError("切片时长必须在 0.5～3600 秒之间")
     info = probe(source)
@@ -52,7 +52,18 @@ def slice_video(source: Path, output_root: Path, seconds: float,
         if length < 0.08:
             break
         filename = f"{_safe_name(prefix)}_{_safe_name(category)}{index + 1:03}.mp4"
-        destination = _available(target_dir / filename)
+        destination = target_dir / filename
+        if reuse_existing and destination.is_file():
+            try:
+                existing = probe(destination)
+                if abs(existing["duration"] - length) <= .15 and existing["width"] > 0:
+                    pieces.append(destination)
+                    on_piece(destination)
+                    continue
+            except Exception:
+                pass
+        if not reuse_existing:
+            destination = _available(destination)
         with tempfile.NamedTemporaryFile(prefix=".slice-", suffix=".mp4", dir=target_dir,
                                          delete=False) as handle:
             staged = Path(handle.name)

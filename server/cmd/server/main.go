@@ -49,7 +49,7 @@ func main() {
 		Addr:         addr,
 		Handler:      mux,
 		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 180 * time.Second,
+		WriteTimeout: 420 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
 	log.Printf("license server listening on %s (db=%s)", addr, dbPath)

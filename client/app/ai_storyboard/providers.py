@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import io
+import socket
 import json
 import re
 import time
@@ -18,6 +19,7 @@ PROVIDER_BASE_URLS = {
     "volcengine": VOLCENGINE_BASE_URL,
     "deepseek": DEEPSEEK_BASE_URL,
     "openai": "https://api.openai.com/v1",
+    "minimax": "https://api.minimax.cn/v1",
 }
 
 
@@ -85,7 +87,7 @@ def model_choices(models, kind):
             matches = {"text": "text" in outputs, "image": "image" in outputs,
                        "vision": "image" in inputs and "text" in outputs}[kind]
         else:
-            image = any(term in name for term in ("gpt-image", "dall-e", "seedream", "image-generation"))
+            image = any(term in name for term in ("gpt-image", "dall-e", "seedream", "image-generation", "image-01"))
             other = any(term in name for term in ("embedding", "whisper", "tts", "transcribe", "audio", "realtime", "moderation", "seedance", "sora"))
             matches = {"text": not image and not other,
                        "image": image,
@@ -155,15 +157,21 @@ class ChatClient:
                     raw = response.read(32 * 1024 * 1024 + 1)
                     if len(raw) > 32 * 1024 * 1024:
                         raise ProviderError("模型返回内容超过大小限制")
-                    return json.loads(raw.decode("utf-8"))
+                    try:
+                        return json.loads(raw.decode("utf-8"))
+                    except ValueError as exc:
+                        raise ProviderError(f"模型 {self.model} 响应 JSON 不完整或无效（收到 {len(raw)} 字节，声明 {response.headers.get('Content-Length', '未知')} 字节）") from exc
             except urllib.error.HTTPError as exc:
                 if (exc.code == 429 or 500 <= exc.code <= 599) and attempt + 1 < self.attempts:
                     time.sleep(min(2 ** attempt, 4))
                     continue
                 detail = self._error_detail(exc)
                 raise ProviderError(f"接口返回错误（{exc.code}）" + (f"：{detail}" if detail else "，请检查模型权限、密钥及额度")) from exc
+            except (TimeoutError, socket.timeout) as exc:
+                raise ProviderError(f"模型 {self.model} 请求 {path} 超时（{self.timeout} 秒），可稍后修复重试") from exc
             except (OSError, ValueError) as exc:
-                raise ProviderError("模型连接超时、网络异常或响应格式错误") from exc
+                detail = str(getattr(exc, "reason", exc)).replace(self.api_key, "[密钥已隐藏]") if self.api_key else str(exc)
+                raise ProviderError(f"模型 {self.model} 请求 {path} 失败：{detail[:300]}") from exc
         raise ProviderError("模型请求失败")
 
     def _error_detail(self, response):
@@ -191,17 +199,24 @@ def make_chat_client(provider, api_key, model, **options):
     return ChatClient(base, api_key, model, **options)
 
 
+def validate_image_model(model):
+    name = model.lower()
+    if (name.startswith("gpt-") and not name.startswith("gpt-image")) or name.startswith(("doubao-seed-", "minimax-", "deepseek")):
+        raise ProviderError(f"{model} 是文字或视觉模型，请为海报选择 Seedream、GPT Image 或 image-01 图片模型")
+
+
 class VolcengineImageClient:
     supports_reference_image = True
     def __init__(self, api_key, model, timeout=300, *, base_url=VOLCENGINE_BASE_URL,
                  attempts=1, download_timeout=300):
+        validate_image_model(model)
         self.api_key, self.model = api_key, model
         self.client = ChatClient(base_url, api_key, model, timeout, attempts=attempts)
         self.download_timeout = download_timeout
 
     def generate(self, prompt, size="2048x2048", *, reference_image=None):
         body = {
-            "model": self.model, "prompt": prompt, "size": size, "response_format": "b64_json",
+            "model": self.model, "prompt": prompt, "size": size, "response_format": "url",
         }
         if reference_image is not None:
             body["image"] = image_data_url(reference_image)
@@ -246,3 +261,19 @@ class OpenAIImageClient(VolcengineImageClient):
             "model": self.model, "prompt": prompt, "size": size,
         })
         return self._image(payload)
+
+
+class MiniMaxImageClient(VolcengineImageClient):
+    supports_reference_image = False
+
+    def generate(self, prompt, size="3:4"):
+        payload = self.client._post("/image_generation", {
+            "model": self.model, "prompt": prompt, "aspect_ratio": "3:4",
+            "response_format": "base64", "n": 1,
+        })
+        if payload.get("base_resp", {}).get("status_code", 0):
+            raise ProviderError("MiniMax 图片生成失败，请检查图片模型权限和额度")
+        images = payload.get("data", {}).get("image_base64") or payload.get("data", {}).get("image_base64s")
+        if not images or not isinstance(images, list):
+            raise ProviderError("MiniMax 未返回图片数据")
+        return self._image({"data": [{"b64_json": images[0]}]})

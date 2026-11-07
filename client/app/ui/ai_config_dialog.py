@@ -12,7 +12,7 @@ from ..ai_storyboard import routing
 from ..ai_storyboard import model_catalog
 from . import theme
 
-PROVIDERS = {"deepseek": "DeepSeek", "volcengine": "火山方舟", "openai": "OpenAI / ChatGPT"}
+PROVIDERS = {"deepseek": "DeepSeek", "volcengine": "火山方舟", "openai": "OpenAI / ChatGPT", "minimax": "MiniMax"}
 CHOICES = {"builtin": "后台内置", **PROVIDERS}
 
 
@@ -169,7 +169,9 @@ class AIConfigDialog(ttk.Frame):
                   wraplength=500).grid(row=3, column=0, columnspan=2, sticky="w", pady=(0, 8))
         fields = [("文字模型", "model", "text")]
         if provider != "deepseek":
-            fields += [("海报模型", "image_model", "image"), ("分镜视觉模型", "vision_model", "vision")]
+            fields += [("海报模型", "image_model", "image")]
+        if provider in ("volcengine", "openai", "minimax"):
+            fields += [("分镜视觉模型", "vision_model", "vision")]
         self.model_widgets[provider] = {}
         self.custom_model_widgets[provider] = {}
         for row, (label, key, kind) in enumerate(fields, start=4):
@@ -185,7 +187,7 @@ class AIConfigDialog(ttk.Frame):
         buttons = ttk.Frame(page, style="AIConfig.TFrame")
         buttons.grid(row=row, column=0, columnspan=2, sticky="w", pady=(12, 8))
         for kind, label in (("text", "测试文字"), ("vision", "测试视觉"), ("image", "测试海报")):
-            if provider == "deepseek" and kind != "text":
+            if (provider == "deepseek" and kind != "text"):
                 continue
             ttk.Button(buttons, text=label, style="AIConfig.TButton",
                        command=lambda kind=kind: self.test(provider, kind)).pack(side="left", padx=(0, 8))

@@ -14,6 +14,8 @@ def main(folder):
         from .fablecut_capture import capture_episode
         from .media_tools import executable
         from .process_utils import hidden_process_options
+        from .storyboard.workbench import export_episode
+        from .storyboard.models import VideoAnalysis
         report["browser"] = _browser()
         page = root / "工程页面.html"
         page.write_text('<html><meta charset="utf-8"><body style="background:#203551;color:white">'
@@ -27,6 +29,13 @@ def main(folder):
                         "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                         "-c:a", "aac", str(sample)], check=True, capture_output=True,
                        timeout=60, **hidden_process_options())
+        # Exercise the production local HTTP renderer with Chinese, spaces,
+        # and URL-reserved characters in its physical Windows output path.
+        engineering = root / "中文 空格 #工程图"
+        episode = export_episode(engineering, 1, sample, VideoAnalysis(sample,2,[],[]), None,
+                                 lambda *_:None, lambda:False, title="工程图自检")
+        if episode is None or episode.get("renderBackend") != "browser":
+            raise RuntimeError("Production engineering browser rendering failed: " + str(episode))
         if not capture_episode([sample], root / "剪辑器.png", "视频导入截图自检", lambda: False):
             raise RuntimeError("Editor capture cancelled")
         report["success"] = True

@@ -14,6 +14,7 @@ type aiView struct {
 	CSRF, Error, Notice                   string
 	Text, Image, Vision                   aiconfig.Model
 	TextHasKey, ImageHasKey, VisionHasKey bool
+	OpenAIHasKey, MiniMaxHasKey           bool
 }
 
 func (a *app) ai(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +33,18 @@ func (a *app) ai(w http.ResponseWriter, r *http.Request) {
 	v := aiView{CSRF: a.csrf}
 	status := 200
 	if r.Method == http.MethodPost {
-		next := aiconfig.Config{}
+		next := aiconfig.Config{ProviderKeys: make(map[string]string)}
+		for provider, key := range c.ProviderKeys {
+			next.ProviderKeys[provider] = key
+		}
+		for _, provider := range []string{"openai", "minimax"} {
+			key := strings.TrimSpace(r.PostForm.Get(provider + "_shared_key"))
+			if key != "" {
+				next.ProviderKeys[provider] = key
+			} else if r.PostForm.Get(provider+"_clear_shared_key") == "on" {
+				delete(next.ProviderKeys, provider)
+			}
+		}
 		for _, item := range []struct {
 			prefix string
 			old    aiconfig.Model
@@ -49,7 +61,7 @@ func (a *app) ai(w http.ResponseWriter, r *http.Request) {
 			m.Size = strings.TrimSpace(r.PostForm.Get(p + "_size"))
 			m.Enabled = r.PostForm.Get(p+"_enabled") == "on"
 			m.APIKey = strings.TrimSpace(r.PostForm.Get(p + "_key"))
-			if m.APIKey == "" && r.PostForm.Get(p+"_clear_key") != "on" {
+			if m.APIKey == "" && m.Provider == item.old.Provider && r.PostForm.Get(p+"_clear_key") != "on" {
 				m.APIKey = item.old.APIKey
 			}
 		}
@@ -66,6 +78,8 @@ func (a *app) ai(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v.TextHasKey = c.Text.APIKey != ""
+	v.OpenAIHasKey = c.ProviderKeys["openai"] != ""
+	v.MiniMaxHasKey = c.ProviderKeys["minimax"] != ""
 	v.ImageHasKey = c.Image.APIKey != ""
 	v.VisionHasKey = c.Vision.APIKey != ""
 	c.Vision.APIKey = ""

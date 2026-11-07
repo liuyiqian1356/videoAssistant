@@ -4,7 +4,7 @@ import json
 import urllib.error
 import urllib.request
 from . import config
-from .providers import ProviderError, make_chat_client, VolcengineImageClient, OpenAIImageClient, image_data_url
+from .providers import ProviderError, make_chat_client, VolcengineImageClient, OpenAIImageClient, MiniMaxImageClient, image_data_url
 from ..license import config as license_config, hwid, store
 
 
@@ -17,7 +17,7 @@ def _relay(path, **fields):
         data=json.dumps(body).encode('utf-8'),
         headers={'Content-Type': 'application/json'}, method='POST')
     try:
-        with urllib.request.urlopen(req, timeout=170) as response:
+        with urllib.request.urlopen(req, timeout=430) as response:
             return json.loads(response.read(24 * 1024 * 1024 + 1024).decode('utf-8'))
     except urllib.error.HTTPError as exc:
         try:
@@ -42,6 +42,9 @@ class ServerChatClient:
 
 
 class ServerImageClient:
+    def __init__(self, model=""):
+        self.model = model
+
     def generate(self, prompt):
         result = _relay('/api/ai/generate', kind='image', prompt=prompt)
         try:
@@ -98,11 +101,11 @@ def image_client(cfg=None):
                        attempts=int(profile["attempts"]), download_timeout=int(profile["download_timeout"]))
         if provider == "openai":
             return OpenAIImageClient(key, model, response_model=profile["poster_response_model"].strip(), **options)
-        return VolcengineImageClient(key, model, **options)
+        return (MiniMaxImageClient if provider == "minimax" else VolcengineImageClient)(key, model, **options)
     model = server_models().get("image", {})
     if not model.get("enabled"):
         raise ProviderError("后台尚未启用内置图片模型，请配置个人图片 API Key 或联系管理员")
-    return ServerImageClient()
+    return ServerImageClient(model.get("model", "后台内置"))
 
 
 class ServerVisionClient:

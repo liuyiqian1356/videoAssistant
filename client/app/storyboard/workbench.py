@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from ..ai_storyboard import config as ai_config
 
-from ..browser_capture import capture_png
+from ..browser_capture import capture_png, serve_directory
 from .ffmpeg_tools import extract_frame
 from .workbench_ui import TOOLBAR_CSS, TOOLBAR_SCRIPT, toolbar_html, extra_panels
 
@@ -24,7 +24,7 @@ FIELDS = {
 }
 
 
-def export_episode(root, number, video, analysis, client, log, should_stop, *, title=""):
+def export_episode(root, number, video, analysis, client, log, should_stop, *, title="", previous=None):
     with video.open("rb") as source:
         fingerprint = hashlib.file_digest(source, "sha256").hexdigest()
     folder = f"episode-{number:04d}"
@@ -45,7 +45,8 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
         for name, time in frames.items():
             if should_stop():
                 return None
-            extract_frame(video, cache / f"{name}.jpg", min(time, max(0, duration - 0.05)))
+            if not (cache / f"{name}.jpg").is_file():
+                extract_frame(video, cache / f"{name}.jpg", min(time, max(0, duration - 0.05)))
         evidence = " ".join(dict.fromkeys(
             scene.ocr_text.strip() for scene in analysis.scenes
             if scene.start < end and scene.end > start and scene.ocr_text.strip()
@@ -66,8 +67,18 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
             "analysis": details, "metrics": {},
         })
 
+    if previous and previous.get("sourceFingerprint") == fingerprint:
+        old_shots = {s["index"]: s for s in previous["shots"]}
+        for shot in shots:
+            old = old_shots.get(shot["index"], {})
+            if old.get("analysisStatus") == "complete":
+                shot["analysis"] = old["analysis"]
+                shot["analysisStatus"] = "complete"
+
     if client is not None and not should_stop():
         def enrich(shot):
+            if shot.get("analysisStatus") == "complete":
+                return
             if should_stop():
                 return
             try:
@@ -105,7 +116,7 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
             list(pool.map(enrich, shots))
     else:
         for shot in shots:
-            shot["analysisStatus"] = "unavailable"
+            shot.setdefault("analysisStatus", "unavailable")
 
     if should_stop():
         return None
@@ -121,13 +132,16 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
     rendered = False
     try:
         ready = "document.fonts.status === 'loaded' && Array.from(document.images).every(img => img.complete && img.naturalWidth)"
-        rendered = capture_png(page.resolve().as_uri(), png, should_stop, ready=ready, full_page=True)
+        with serve_directory(root) as base:
+            rendered = capture_png(base + "/" + quote(page.relative_to(root).as_posix()), png,
+                                   should_stop, ready=ready, full_page=True)
         episode["renderBackend"] = "browser"
     except Exception as exc:
         log("delivery", f"{video.name}：浏览器渲染失败，改用本地工程图渲染 — {exc}")
         from .workbench_render import render_episode_png
         rendered = render_episode_png(episode, root, png, should_stop)
         episode["renderBackend"] = "local"
+        episode["renderError"] = str(exc)
     if rendered and not should_stop():
         published = root.parent / f"AI分镜工程图_第{number:04d}集.png"
         with tempfile.TemporaryDirectory(dir=root.parent) as temporary:
@@ -136,6 +150,10 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
             staged.replace(published)
         episode["renderPath"] = png.relative_to(root).as_posix()
         log("delivery", f"{video.name}：工程图 PNG 已生成：{published}")
+    if should_stop():
+        return None
+    if not rendered:
+        raise RuntimeError("工程图 PNG 未生成")
     return episode
 
 

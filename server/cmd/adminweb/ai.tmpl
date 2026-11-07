@@ -8,17 +8,21 @@
 {{if .Error}}<div class="error" role="alert">{{.Error}}</div>{{end}}{{if .Notice}}<div class="notice" role="status">{{.Notice}}</div>{{end}}
 <form method="post" action="/admin/ai"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <section><h2>文字模型</h2><label><input type="checkbox" name="text_enabled" {{if .Text.Enabled}}checked{{end}}> 启用内置文字生成</label>
-<label for="tp">服务商</label><select id="tp" name="text_provider"><option value="deepseek" {{if eq .Text.Provider "deepseek"}}selected{{end}}>DeepSeek</option><option value="volcengine" {{if eq .Text.Provider "volcengine"}}selected{{end}}>火山引擎 Ark</option></select>
+<label for="tp">服务商</label><select name="text_provider"><option value="deepseek" {{if eq .Text.Provider "deepseek"}}selected{{end}}>DeepSeek</option><option value="volcengine" {{if eq .Text.Provider "volcengine"}}selected{{end}}>火山方舟</option><option value="openai" {{if eq .Text.Provider "openai"}}selected{{end}}>OpenAI / GPT</option><option value="minimax" {{if eq .Text.Provider "minimax"}}selected{{end}}>MiniMax</option></select>
 <label for="tm">模型 ID</label><input id="tm" name="text_model" value="{{.Text.Model}}" maxlength="200" placeholder="填写服务商控制台中的模型 ID">
 <label for="tk">API Key</label><input id="tk" type="password" name="text_key" autocomplete="new-password" placeholder="留空保留原 Key" maxlength="4096"><small>{{if .TextHasKey}}已保存 Key{{else}}尚未配置 Key{{end}}，保存后不回显。</small><label><input type="checkbox" name="text_clear_key"> 清除已保存的文字 Key</label></section>
 <section><h2>图片模型</h2><label><input type="checkbox" name="image_enabled" {{if .Image.Enabled}}checked{{end}}> 启用内置图片生成</label>
-<label for="ip">服务商</label><select id="ip" name="image_provider"><option value="volcengine">火山引擎 Ark</option></select>
+<label for="ip">服务商</label><select name="image_provider"><option value="volcengine" {{if eq .Image.Provider "volcengine"}}selected{{end}}>火山方舟</option><option value="openai" {{if eq .Image.Provider "openai"}}selected{{end}}>OpenAI / GPT</option><option value="minimax" {{if eq .Image.Provider "minimax"}}selected{{end}}>MiniMax</option></select>
 <label for="im">模型 ID / 推理接入点 ID</label><input id="im" name="image_model" value="{{.Image.Model}}" maxlength="200" placeholder="填写已开通的图片模型 ID">
-<label for="is">图片尺寸</label><input id="is" name="image_size" value="{{if .Image.Size}}{{.Image.Size}}{{else}}2048x2048{{end}}" placeholder="2048x2048"><small>按模型要求填写 1024x1024、2048x2048、2K 或 4K。</small>
+<label for="is">图片尺寸</label><input id="is" name="image_size" value="{{if .Image.Size}}{{.Image.Size}}{{end}}" placeholder="2048x2048"><small>留空自动匹配服务商；OpenAI 使用 1024x1536，火山使用 2048x2048，MiniMax 使用 3:4。</small>
 <label for="ik">API Key</label><input id="ik" type="password" name="image_key" autocomplete="new-password" placeholder="留空保留原 Key" maxlength="4096"><small>{{if .ImageHasKey}}已保存 Key{{else}}尚未配置 Key{{end}}，保存后不回显。</small><label><input type="checkbox" name="image_clear_key"> 清除已保存的图片 Key</label></section>
 <section><h2>分镜视觉模型</h2><label><input type="checkbox" name="vision_enabled" {{if .Vision.Enabled}}checked{{end}}> 启用关键帧视觉分析</label>
-<label for="vp">服务商</label><select id="vp" name="vision_provider"><option value="volcengine">火山方舟</option></select>
+<label for="vp">服务商</label><select name="vision_provider"><option value="minimax" {{if eq .Vision.Provider "minimax"}}selected{{end}}>MiniMax M3</option><option value="volcengine" {{if eq .Vision.Provider "volcengine"}}selected{{end}}>火山方舟</option><option value="openai" {{if eq .Vision.Provider "openai"}}selected{{end}}>OpenAI / GPT</option></select>
 <label for="vm">视觉模型 ID / Endpoint ID</label><input id="vm" name="vision_model" value="{{.Vision.Model}}" maxlength="200">
 <label for="vk">API Key</label><input id="vk" type="password" name="vision_key" autocomplete="new-password" placeholder="留空保留原 Key" maxlength="4096">
 <small>{{if .VisionHasKey}}已保存 Key{{else}}尚未配置 Key{{end}}。模型需支持图片输入。</small><label><input type="checkbox" name="vision_clear_key"> 清除已保存的视觉 Key</label></section>
-<div class="footer"><button type="submit">保存模型配置</button><p>禁用后停止新的内置调用。每张卡密每分钟最多 36 次生成请求；服务端最多同时处理 4 个请求。文字和图片分别计费。</p></div></form></main></div></body></html>
+<section><h2>内置 GPT API Key</h2><p>供 OpenAI 文字、海报和视觉模型共用。单项设置了专用 Key 时优先使用专用 Key。</p>
+<label>OpenAI API Key</label><input type="password" name="openai_shared_key" autocomplete="new-password" maxlength="4096" placeholder="留空保留原 Key"><small>{{if .OpenAIHasKey}}已保存 GPT Key{{else}}尚未配置 GPT Key{{end}}，仅存服务端，不回显。</small><label><input type="checkbox" name="openai_clear_shared_key"> 清除 GPT Key</label></section>
+<section><h2>内置 MiniMax API Key</h2><p>供 MiniMax 文字、image-01 海报和 M3 视觉模型共用。</p>
+<label>MiniMax API Key</label><input type="password" name="minimax_shared_key" autocomplete="new-password" maxlength="4096" placeholder="留空保留原 Key"><small>{{if .MiniMaxHasKey}}已保存 MiniMax Key{{else}}尚未配置 MiniMax Key{{end}}，仅存服务端，不回显。</small><label><input type="checkbox" name="minimax_clear_shared_key"> 清除 MiniMax Key</label></section>
+<div class="footer"><button type="submit">保存模型配置</button><p>文字和图片需分别选用对应能力的模型，GPT 文字模型不能直接用作图片模型。MiniMax 支持文字和海报；视觉需选支持图片输入的 M3 系列模型。切换服务商请重新填写 Key。禁用后停止新的内置调用。每张卡密每分钟最多 36 次生成请求；服务端最多同时处理 4 个请求。文字和图片分别计费。</p></div></form></main></div></body></html>

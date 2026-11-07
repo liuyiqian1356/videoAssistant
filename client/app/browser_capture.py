@@ -9,6 +9,9 @@ import tempfile
 import time
 import threading
 import datetime
+from contextlib import contextmanager
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from PIL import Image
@@ -23,8 +26,10 @@ _CAPTURE = r"""
 const fs = require("node:fs");
 const [portFile, url, prepare, ready, output, fullPage] = process.argv.slice(1);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+let stage = "启动浏览器调试连接";
 
 async function capture() {
+  console.error("截图阶段：" + stage);
   if (typeof WebSocket !== "function") throw new Error("截图需要内置 Node.js 运行时或 Node.js 22+");
   while (!fs.existsSync(portFile)) await sleep(100);
   const port = fs.readFileSync(portFile, "utf8").split("\n")[0];
@@ -52,15 +57,21 @@ async function capture() {
     });
     const evaluate = async expression => {
       const result = await call("Runtime.evaluate", {expression, returnByValue: true});
+      if (result.exceptionDetails) throw new Error(result.exceptionDetails.text + " / " + expression.slice(0, 80));
       return result.result.value;
     };
     const waitFor = async (expression, label) => {
+      stage = label;
+      console.error("截图阶段：" + stage);
       const deadline = Date.now() + 25000;
       while (Date.now() < deadline) {
         if (await evaluate(expression)) return;
         await sleep(150);
       }
-      throw new Error(label);
+      const state = await evaluate(`JSON.stringify({url:location.href,state:document.readyState,
+        images:Array.from(document.images).filter(i=>!i.complete||!i.naturalWidth).map(i=>i.src),
+        videos:Array.from(document.querySelectorAll('video')).map(v=>({src:v.currentSrc,ready:v.readyState,error:v.error?.message}))})`);
+      throw new Error(label + "：" + state);
     };
 
     await call("Emulation.setDeviceMetricsOverride", {
@@ -68,7 +79,7 @@ async function capture() {
     });
     const page = await call("Page.navigate", {url});
     if (page.errorText) throw new Error(page.errorText);
-    await waitFor("location.href === " + JSON.stringify(url) +
+    await waitFor("location.href === new URL(" + JSON.stringify(url) + ").href" +
                   " && document.readyState === 'complete'", "页面未加载");
     if (prepare) await waitFor(prepare, "剪辑工程未就绪");
     await waitFor(ready, "截图所需的素材或预览未就绪");
@@ -78,6 +89,8 @@ async function capture() {
       options.clip = {x: 0, y: 0, width: cssContentSize.width,
                       height: cssContentSize.height, scale: 1};
     }
+    stage = "生成 PNG";
+    console.error("截图阶段：" + stage);
     const image = await call("Page.captureScreenshot", options);
     fs.writeFileSync(output, Buffer.from(image.data, "base64"));
   } finally {
@@ -85,8 +98,30 @@ async function capture() {
   }
 }
 
-capture().catch(error => { console.error(error.message); process.exit(1); });
+capture().catch(error => { console.error("失败阶段：" + stage + "；" + error.message); process.exit(1); });
 """
+
+
+@contextmanager
+def serve_directory(root):
+    """Serve an explicit output tree on loopback, avoiding Windows file:// and mapped-drive restrictions."""
+    class QuietHandler(SimpleHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def list_directory(self, _path):
+            self.send_error(403)
+            return None
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(Path(root).resolve())))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
 def _browser() -> str:

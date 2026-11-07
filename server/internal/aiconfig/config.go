@@ -17,9 +17,18 @@ type Model struct {
 	APIKey   string `json:"api_key,omitempty"`
 }
 type Config struct {
-	Text   Model `json:"text"`
-	Image  Model `json:"image"`
-	Vision Model `json:"vision"`
+	Text         Model             `json:"text"`
+	Image        Model             `json:"image"`
+	Vision       Model             `json:"vision"`
+	ProviderKeys map[string]string `json:"provider_keys,omitempty"`
+}
+
+// A capability-specific credential takes precedence over the provider's shared key.
+func Resolve(c Config, m Model) Model {
+	if m.APIKey == "" {
+		m.APIKey = c.ProviderKeys[m.Provider]
+	}
+	return m
 }
 
 func Path(db string) string { return filepath.Join(filepath.Dir(db), "ai-models.json") }
@@ -39,21 +48,36 @@ func Load(path string) (Config, error) {
 	return c, err
 }
 func Validate(c Config) error {
+	for provider, key := range c.ProviderKeys {
+		if provider != "openai" && provider != "minimax" && provider != "deepseek" && provider != "volcengine" {
+			return errors.New("不支持的服务商 Key")
+		}
+		if len(key) > 4096 || strings.ContainsAny(key, "\r\n") {
+			return errors.New("服务商 Key 格式错误")
+		}
+	}
 	for i, m := range []Model{c.Text, c.Image, c.Vision} {
+		m = Resolve(c, m)
 		if i == 2 && !m.Enabled && m.Provider == "" {
 			continue
 		}
-		if i == 2 && m.Provider != "volcengine" {
-			return errors.New("内置视觉模型目前支持火山方舟")
+		if i == 2 && m.Provider != "volcengine" && m.Provider != "openai" && m.Provider != "minimax" {
+			return errors.New("内置视觉模型支持火山方舟、OpenAI 和 MiniMax M3")
 		}
-		if m.Provider != "deepseek" && m.Provider != "volcengine" {
+		if m.Provider != "deepseek" && m.Provider != "volcengine" && m.Provider != "openai" && m.Provider != "minimax" {
 			return errors.New("请选择支持的服务商")
 		}
-		if i == 1 && m.Size != "" && m.Size != "1024x1024" && m.Size != "2048x2048" && m.Size != "2K" && m.Size != "4K" {
+		if i == 1 && m.Size != "" && m.Size != "1024x1024" && m.Size != "2048x2048" && m.Size != "2K" && m.Size != "4K" && m.Size != "1024x1536" && m.Size != "1536x1024" && m.Size != "auto" {
 			return errors.New("图片尺寸请选择 1024x1024、2048x2048、2K 或 4K")
 		}
-		if i == 1 && m.Provider != "volcengine" {
-			return errors.New("图片模型目前支持火山引擎")
+		if i == 1 && m.Provider != "volcengine" && m.Provider != "openai" && m.Provider != "minimax" {
+			return errors.New("图片模型支持火山引擎、OpenAI 和 MiniMax")
+		}
+		if i == 1 {
+			name := strings.ToLower(m.Model)
+			if strings.HasPrefix(name, "gpt-") && !strings.HasPrefix(name, "gpt-image") || strings.HasPrefix(name, "doubao-seed-") || strings.HasPrefix(name, "minimax-") || strings.HasPrefix(name, "deepseek") {
+				return errors.New("海报请选择图片模型，不能使用文字或视觉模型")
+			}
 		}
 		if len(m.Model) > 200 || len(m.APIKey) > 4096 || strings.ContainsAny(m.APIKey, "\r\n") {
 			return errors.New("模型或密钥格式错误")

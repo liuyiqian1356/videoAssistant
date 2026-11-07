@@ -164,3 +164,66 @@ func TestVisionProxyIncludesFramesAndKeepsKeysOnServer(t *testing.T) {
 		t.Fatal("vision request not sent")
 	}
 }
+
+func TestProviderImageProtocols(t *testing.T) {
+	for _, provider := range []string{"openai", "minimax", "volcengine"} {
+		t.Run(provider, func(t *testing.T) {
+			s, token, machine := aiFixture(t)
+			config, _ := aiconfig.Load(s.AIConfigPath)
+			config.Image.Provider = provider
+			if provider == "openai" {
+				config.Image.Model = "gpt-image-1.5"
+			} else if provider == "minimax" {
+				config.Image.Model = "image-01"
+			}
+			if err := aiconfig.Save(s.AIConfigPath, config); err != nil {
+				t.Fatal(err)
+			}
+			old := aiHTTP
+			defer func() { aiHTTP = old }()
+			aiHTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Method == "GET" {
+					if r.Header.Get("Authorization") != "" {
+						t.Fatal("download leaked API key")
+					}
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("image-bytes"))}, nil
+				}
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Fatal(err)
+				}
+				result := `{"data":[{"b64_json":"aW1hZ2U="}]}`
+				switch provider {
+				case "openai":
+					if r.URL.Host != "api.openai.com" || body["response_format"] != nil || body["size"] != "1024x1536" {
+						t.Fatal(r.URL, body)
+					}
+				case "minimax":
+					if r.URL.Path != "/v1/image_generation" || body["response_format"] != "base64" || body["aspect_ratio"] != "3:4" {
+						t.Fatal(r.URL, body)
+					}
+					result = `{"data":{"image_base64":["aW1hZ2U="]},"base_resp":{"status_code":0}}`
+				case "volcengine":
+					if body["response_format"] != "url" {
+						t.Fatal(body)
+					}
+					result = `{"data":[{"url":"https://example.tos-cn-beijing.volces.com/image.png"}]}`
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(result))}, nil
+			})}
+			w := aiCall(s, token, machine, "image", false)
+			if w.Code != 200 || !strings.Contains(w.Body.String(), "b64_json") || strings.Contains(w.Body.String(), "secret-image") {
+				t.Fatal(w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestUpstreamErrorMasksKey(t *testing.T) {
+	m := aiconfig.Model{Provider: "openai", Model: "gpt-image", APIKey: "secret-image"}
+	response := &http.Response{StatusCode: 403, Body: io.NopCloser(strings.NewReader(`{"error":{"message":"invalid secret-image"}}`))}
+	detail := upstreamError(response, m)
+	if strings.Contains(detail, "secret-image") || !strings.Contains(detail, "403") {
+		t.Fatal(detail)
+	}
+}

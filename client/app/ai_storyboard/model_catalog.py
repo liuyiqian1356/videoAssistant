@@ -3,6 +3,7 @@ from .model_catalog_data import MODELS, UPDATED_AT
 from .providers import model_choices
 
 DEFAULTS = {
+    "minimax": {"text": "MiniMax-M3.1-Flash", "vision": "MiniMax-M3.1-Flash", "image": "image-01"},
     "deepseek": {"text": "deepseek-flash"},
     "volcengine": {"text": "doubao-seed-2-1-lite-260915",
                   "vision": "doubao-seed-2-1-lite-260915",
