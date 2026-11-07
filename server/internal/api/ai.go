@@ -48,6 +48,10 @@ func (s *Server) aiAuth(w http.ResponseWriter, r *http.Request) (aiRequest, stri
 		writeJSON(w, 403, map[string]string{"message": "授权已失效，请检查卡密状态"})
 		return q, "", false
 	}
+	if !c.CanUseBuiltinAI() {
+		writeJSON(w, 403, map[string]string{"code": "builtin_ai_not_allowed", "message": "当前卡密未开通内置 AI，请配置个人 API Key 或联系管理员开通"})
+		return q, "", false
+	}
 	return q, claims.Card, true
 }
 func (s *Server) AIConfig(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +64,7 @@ func (s *Server) AIConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 503, map[string]string{"message": "AI 配置读取失败"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"text": aiconfig.Public(aiconfig.Resolve(c, c.Text)), "image": aiconfig.Public(aiconfig.Resolve(c, c.Image)), "vision": aiconfig.Public(aiconfig.Resolve(c, c.Vision))})
+	writeJSON(w, 200, map[string]any{"builtin_ai_allowed": true, "text": aiconfig.Public(aiconfig.Resolve(c, c.Text)), "image": aiconfig.Public(aiconfig.Resolve(c, c.Image)), "vision": aiconfig.Public(aiconfig.Resolve(c, c.Vision))})
 }
 func (s *Server) AIGenerate(w http.ResponseWriter, r *http.Request) {
 	q, card, ok := s.aiAuth(w, r)

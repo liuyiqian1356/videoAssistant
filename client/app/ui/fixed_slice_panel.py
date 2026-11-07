@@ -25,6 +25,8 @@ class FixedSlicePanel(ttk.Frame):
         self.status_var = tk.StringVar(value="就绪")
         self.events: queue.Queue = queue.Queue()
         self.stop_event = threading.Event()
+        self._closed = False
+        self._worker = None
         self.running = False
 
         ttk.Label(self, text="固定时长切片", style="Title.TLabel").pack(anchor="w", pady=(0, 14))
@@ -151,7 +153,8 @@ class FixedSlicePanel(ttk.Frame):
                     self.events.put(("log", f"{path.name}：失败 — {exc}"))
             self.events.put(("done", (succeeded, failed, pieces)))
 
-        threading.Thread(target=worker, daemon=True).start()
+        self._worker = threading.Thread(target=worker, daemon=True)
+        self._worker.start()
         self.after(100, self._drain)
 
     def stop(self):
@@ -159,6 +162,8 @@ class FixedSlicePanel(ttk.Frame):
         self.status_var.set("正在停止…")
 
     def _drain(self):
+        if self._closed:
+            return
         try:
             while True:
                 kind, payload = self.events.get_nowait()
@@ -174,3 +179,9 @@ class FixedSlicePanel(ttk.Frame):
             pass
         if self.running:
             self.after(100, self._drain)
+
+    def shutdown(self):
+        self._closed = True
+        self.stop_event.set()
+        if self._worker and self._worker.is_alive():
+            self._worker.join(timeout=0.2)

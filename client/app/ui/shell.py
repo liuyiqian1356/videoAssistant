@@ -2,12 +2,15 @@
 selected page on the right. Pages are built lazily on first visit so
 startup doesn't pay for tabs the user never opens."""
 import tkinter as tk
+import queue
+import threading
 from tkinter import ttk
 
-from ..branding import APP_NAME
+from ..branding import APP_NAME, APP_VERSION
 from ..ai_storyboard import config as ai_config
 from ..license import gate
 from . import theme
+from .home import HomePage
 from .ai_config_dialog import PROVIDERS, run_config_dialog
 from .ai_storyboard_panel import AIStoryboardFrame
 from .cost_report_panel import CostReportFrame
@@ -21,6 +24,10 @@ class AIConfigPage(ttk.Frame):
     def __init__(self, master):
         super().__init__(master, padding=(28, 22))
         self.status_var = tk.StringVar()
+        self.access_var = tk.StringVar(value="内置 AI 由卡密授权，个人 Key 不受该权限限制。")
+        self._closed = False
+        self._access_queue = queue.Queue()
+        self._access_timer = None
         ttk.Label(self, text="AI 配置", style="Title.TLabel").pack(anchor="w", pady=(0, 14))
         card = ttk.Frame(self, style="Card.TFrame", padding=18)
         card.pack(fill="x")
@@ -32,7 +39,40 @@ class AIConfigPage(ttk.Frame):
         ).pack(anchor="w", pady=(4, 12))
         ttk.Label(card, textvariable=self.status_var, style="Card.TLabel").pack(anchor="w", pady=(0, 12))
         ttk.Button(card, text="打开配置…", style="Accent.TButton", command=self.configure_ai).pack(anchor="w")
+        ttk.Separator(card).pack(fill="x", pady=16)
+        ttk.Label(card, textvariable=self.access_var, style="Muted.TLabel", wraplength=700).pack(anchor="w")
+        self.check_btn = ttk.Button(card, text="检查内置 AI 权限", command=self.check_access)
+        self.check_btn.pack(anchor="w", pady=(12, 0))
         self.refresh()
+
+    def check_access(self):
+        self.check_btn.configure(state="disabled")
+        self.access_var.set("正在检查卡密权限与服务端模型…")
+        def worker():
+            from ..ai_storyboard.routing import server_models
+            try:
+                result = server_models(refresh=True)
+                enabled = [label for key, label in (("text", "文字"), ("image", "图片"), ("vision", "分镜视觉")) if result.get(key, {}).get("enabled")]
+                self._access_queue.put("内置 AI 已开通；服务端已启用：" + ("、".join(enabled) or "暂无，请联系管理员配置"))
+            except Exception as exc:
+                self._access_queue.put(str(exc))
+        threading.Thread(target=worker, daemon=True, name="ai-access-check").start()
+        self._access_timer = self.after(100, self._poll_access)
+
+    def _poll_access(self):
+        if self._closed:
+            return
+        try:
+            self.access_var.set(self._access_queue.get_nowait())
+            self.check_btn.configure(state="normal")
+            self._access_timer = None
+        except queue.Empty:
+            self._access_timer = self.after(100, self._poll_access)
+
+    def shutdown(self):
+        self._closed = True
+        if self._access_timer:
+            self.after_cancel(self._access_timer)
 
     def refresh(self):
         cfg = ai_config.load()
@@ -58,7 +98,10 @@ def _plain(factory):
         ttk.Label(page, text=title, style="Title.TLabel").pack(anchor="w", pady=(0, 14))
         card = ttk.Frame(page, style="Card.TFrame")
         card.pack(fill="both", expand=True)
-        factory(card).pack(fill="both", expand=True)
+        panel = factory(card)
+        panel.pack(fill="both", expand=True)
+        if hasattr(panel, "shutdown"):
+            page.shutdown = panel.shutdown
         return page
     return build
 
@@ -77,14 +120,15 @@ class Shell(ttk.Frame):
         self._current = None
 
         self.groups = [
-            ("工作空间", [
+            ("视频交付", [
+                ("home", "开始使用", lambda p: HomePage(p, self.show)),
                 ("source", "源内容扫描", lambda p: SourceScanPanel(p, self._use_source_selection, self._slice_source_selection)),
-                ("single", "单个作品", lambda p: WorkPanel(p, batch=False)),
-                ("batch", "批量处理", lambda p: WorkPanel(p, batch=True)),
+                ("single", "单作品交付", lambda p: WorkPanel(p, batch=False)),
+                ("batch", "批量交付", lambda p: WorkPanel(p, batch=True)),
             ]),
-            ("独立生成", [
+            ("独立创作", [
                 ("fablecut", "多轨视频剪辑", lambda p: FableCutPanel(p)),
-                ("storyboard", "AI 分镜工程图", lambda p: _plain(AIStoryboardFrame)(p, "AI 分镜工程图")),
+                ("storyboard", "AI 分镜创作", lambda p: _plain(AIStoryboardFrame)(p, "AI 分镜创作")),
                 ("fixed_slice", "固定时长切片", lambda p: FixedSlicePanel(p)),
             ]),
             ("配置与工具", [
@@ -98,7 +142,7 @@ class Shell(ttk.Frame):
         self._build_sidebar()
         self.content = ttk.Frame(self)
         self.content.pack(side="left", fill="both", expand=True)
-        self.show("single")
+        self.show("home")
 
     def _use_source_selection(self, root, series, output):
         self.show("batch")
@@ -110,48 +154,37 @@ class Shell(ttk.Frame):
             [video for item in series for video in item.videos], output)
 
     def _build_sidebar(self):
-        bar = tk.Frame(self, bg=theme.SIDEBAR, width=230)
+        bar = tk.Frame(self, bg=theme.SIDEBAR, width=210)
         bar.pack(side="left", fill="y")
         bar.pack_propagate(False)
 
         brand = tk.Frame(bar, bg=theme.SIDEBAR)
-        brand.pack(fill="x", padx=20, pady=(26, 18))
+        brand.pack(fill="x", padx=20, pady=(24, 8))
         tk.Label(brand, text=" V ", bg=theme.ACCENT, fg="white", font=(theme.FONT_FAMILY, 14, "bold")).pack(side="left")
         tk.Label(brand, text=APP_NAME, bg=theme.SIDEBAR, fg="white", font=(theme.FONT_FAMILY, 13, "bold")).pack(side="left", padx=10)
 
         for title, items in self.groups:
             tk.Label(bar, text=title, bg=theme.SIDEBAR, fg=theme.SIDEBAR_MUTED, font=theme.FONT_SMALL, anchor="w").pack(
-                fill="x", padx=22, pady=(14, 4)
+                fill="x", padx=22, pady=(12, 4)
             )
             for key, label, _f in items:
-                lbl = tk.Label(
-                    bar, text=label, bg=theme.SIDEBAR, fg=theme.SIDEBAR_TEXT, font=theme.FONT,
-                    anchor="w", padx=18, pady=9, cursor="hand2",
-                )
+                lbl = ttk.Button(bar, text=label, style="Nav.TButton", command=lambda k=key: self.show(k), cursor="hand2")
                 lbl.pack(fill="x", padx=10, pady=1)
-                lbl.bind("<Button-1>", lambda _e, k=key: self.show(k))
-                lbl.bind("<Enter>", lambda _e, k=key: self._paint(k, hover=True))
-                lbl.bind("<Leave>", lambda _e, k=key: self._paint(k, hover=False))
                 self._nav[key] = lbl
 
         tk.Label(
-            bar, text=gate.expiry_text(), bg=theme.SIDEBAR, fg=theme.SIDEBAR_MUTED,
-            font=theme.FONT_SMALL, anchor="w", wraplength=190, justify="left",
+            bar, text=f"版本 {APP_VERSION}\n{gate.expiry_text()}", bg=theme.SIDEBAR, fg=theme.SIDEBAR_MUTED,
+            font=theme.FONT_SMALL, anchor="w", wraplength=165, justify="left",
         ).pack(side="bottom", fill="x", padx=22, pady=18)
-
-    def _paint(self, key, hover):
-        if key == self._current:
-            return
-        self._nav[key].configure(bg=theme.SIDEBAR_HOVER if hover else theme.SIDEBAR)
 
     def show(self, key):
         if self._current:
             self._pages[self._current].pack_forget()
-            self._nav[self._current].configure(bg=theme.SIDEBAR, fg=theme.SIDEBAR_TEXT)
+            self._nav[self._current].configure(style="Nav.TButton")
         if key not in self._pages:
             self._pages[key] = self._factories[key](self.content)
         self._pages[key].pack(fill="both", expand=True)
-        self._nav[key].configure(bg=theme.SIDEBAR_ACTIVE, fg="white")
+        self._nav[key].configure(style="Selected.Nav.TButton")
         self._current = key
 
     def shutdown(self):

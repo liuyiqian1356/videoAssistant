@@ -6,6 +6,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,6 +47,7 @@ const (
 )
 
 type Card struct {
+	BuiltinAI   *bool      `json:"builtin_ai,omitempty"`
 	Code        string     `json:"code"`
 	Plan        Plan       `json:"plan"`
 	Status      Status     `json:"status"`
@@ -122,8 +124,19 @@ func (s *Store) withLock(fn func() error) error {
 	if err := s.load(); err != nil {
 		return err
 	}
+	before, err := json.Marshal(s.d)
+	if err != nil {
+		return err
+	}
 	if err := fn(); err != nil {
 		return err
+	}
+	after, err := json.Marshal(s.d)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(before, after) {
+		return nil
 	}
 	return s.saveLocked()
 }
@@ -151,10 +164,11 @@ func refreshExpiry(c *Card) {
 
 // Generate creates n new unused cards for the given plan and returns their
 // codes. codeFn produces one random human-typable code per call.
-func (s *Store) Generate(plan Plan, n int, note string, codeFn func() string) ([]string, error) {
+func (s *Store) Generate(plan Plan, n int, note string, codeFn func() string, builtinAI ...bool) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var codes []string
+	enabled := len(builtinAI) > 0 && builtinAI[0]
 	err := s.withLock(func() error {
 		for i := 0; i < n; i++ {
 			var code string
@@ -169,6 +183,7 @@ func (s *Store) Generate(plan Plan, n int, note string, codeFn func() string) ([
 			}
 			s.d.Cards[code] = &Card{
 				Code:      code,
+				BuiltinAI: &enabled,
 				Plan:      plan,
 				Status:    StatusUnused,
 				CreatedAt: time.Now().UTC(),
@@ -290,4 +305,19 @@ func (s *Store) Lookup(code string) (*Card, error) {
 		return nil
 	})
 	return result, err
+}
+
+// Legacy cards retain their former AI access. Every newly generated card has an explicit flag.
+func (c *Card) CanUseBuiltinAI() bool { return c.BuiltinAI == nil || *c.BuiltinAI }
+func (s *Store) SetBuiltinAI(code string, enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.withLock(func() error {
+		c, ok := s.d.Cards[code]
+		if !ok {
+			return ErrNotFound
+		}
+		c.BuiltinAI = &enabled
+		return nil
+	})
 }

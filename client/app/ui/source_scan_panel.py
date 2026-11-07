@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import queue
+import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -21,6 +23,12 @@ class SourceScanPanel(ttk.Frame):
         self.output_var = tk.StringVar()
         self.status_var = tk.StringVar(value="选择源目录后扫描")
         self.series: list[Series] = []
+        self._closed = False
+        self._scan_generation = 0
+        self._scan_results = queue.Queue()
+        self._scan_timer = None
+        self._scanning = False
+        self._scanned_root = None
 
         ttk.Label(self, text="源内容扫描", style="Title.TLabel").pack(anchor="w", pady=(0, 14))
         card = ttk.Frame(self, style="Card.TFrame", padding=18)
@@ -31,7 +39,8 @@ class SourceScanPanel(ttk.Frame):
         ttk.Label(card, text="输出目录", style="Card.TLabel").grid(row=2, column=0, sticky="w")
         ttk.Entry(card, textvariable=self.output_var).grid(row=3, column=0, sticky="ew", pady=(4, 8))
         ttk.Button(card, text="选择目录", command=self.choose_output).grid(row=3, column=1, padx=(8, 0))
-        ttk.Button(card, text="重新扫描", style="Accent.TButton", command=self.refresh).grid(row=4, column=0, sticky="w", pady=(6, 0))
+        self.scan_btn = ttk.Button(card, text="重新扫描", style="Accent.TButton", command=self.refresh)
+        self.scan_btn.grid(row=4, column=0, sticky="w", pady=(6, 0))
         card.grid_columnconfigure(0, weight=1)
 
         results = ttk.Frame(self, style="Card.TFrame", padding=18)
@@ -70,19 +79,62 @@ class SourceScanPanel(ttk.Frame):
         if not self.root_var.get().strip():
             messagebox.showwarning("提示", "请先选择源目录")
             return
-        try:
-            self.series = scan(Path(self.root_var.get().strip()))
-        except (OSError, ValueError) as exc:
-            messagebox.showwarning("扫描失败", str(exc))
-            return
+        root = Path(self.root_var.get().strip())
+        self._scan_generation += 1
+        generation = self._scan_generation
+        self._scanning = True
+        self.series = []
+        self._scanned_root = None
         self.tree.delete(*self.tree.get_children())
-        for index, item in enumerate(self.series):
-            self.tree.insert("", "end", iid=str(index), text=item.name,
-                             values=(len(item.videos), "有" if item.intro else "无", "有" if item.poster else "无"))
-        total = sum(len(item.videos) for item in self.series)
-        self.status_var.set(f"识别 {len(self.series)} 个作品、{total} 个视频；可多选作品后送到批量处理")
+        self.scan_btn.configure(state="disabled")
+        self.status_var.set("正在扫描素材目录…")
+        def worker():
+            try:
+                self._scan_results.put((generation, root, scan(root), None))
+            except Exception as exc:
+                self._scan_results.put((generation, root, [], str(exc)))
+        threading.Thread(target=worker, daemon=True, name="source-scan").start()
+        if self._scan_timer is None:
+            self._scan_timer = self.after(100, self._poll_scan)
+
+    def _poll_scan(self):
+        self._scan_timer = None
+        if self._closed:
+            return
+        try:
+            while True:
+                generation, root, series, error = self._scan_results.get_nowait()
+                if generation != self._scan_generation:
+                    continue
+                self._scanning = False
+                self.scan_btn.configure(state="normal")
+                if root != Path(self.root_var.get().strip()):
+                    self.status_var.set("目录已变更，请重新扫描")
+                    continue
+                if error:
+                    self.status_var.set("扫描失败，请检查目录后重试")
+                    messagebox.showwarning("扫描失败", error, parent=self)
+                    continue
+                self.series = series
+                self._scanned_root = root
+                for index, item in enumerate(series):
+                    self.tree.insert("", "end", iid=str(index), text=item.name,
+                                     values=(len(item.videos), "有" if item.intro else "无", "有" if item.poster else "无"))
+                total = sum(len(item.videos) for item in series)
+                self.status_var.set(f"识别 {len(series)} 个作品、{total} 个视频；可多选作品后送到批量处理")
+        except queue.Empty:
+            pass
+        if self._scanning:
+            self._scan_timer = self.after(100, self._poll_scan)
+
+    def shutdown(self):
+        self._closed = True
+        if self._scan_timer is not None:
+            self.after_cancel(self._scan_timer)
 
     def _selected(self) -> list[Series]:
+        if self._scanned_root != Path(self.root_var.get().strip()):
+            return []
         return [self.series[int(i)] for i in self.tree.selection()]
 
     def export_manifest(self):

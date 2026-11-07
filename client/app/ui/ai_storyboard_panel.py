@@ -15,6 +15,7 @@ class AIStoryboardFrame(ttk.Frame):
         super().__init__(master, padding=16)
         self.storyboard = None
         self._jobs = queue.Queue()
+        self._closed = False
         self._buttons = []
         self.topic_var = tk.StringVar()
         self.count_var = tk.IntVar(value=6)
@@ -33,9 +34,11 @@ class AIStoryboardFrame(ttk.Frame):
         self.tree.grid(row=2, column=0, columnspan=4, sticky='nsew')
         ttk.Label(self, textvariable=self.status_var).grid(row=3, column=0, columnspan=4, sticky='w', pady=8)
         self.grid_columnconfigure(1, weight=1); self.grid_rowconfigure(2, weight=1)
-        self.after(100, self._poll)
+        self._poll_id = self.after(100, self._poll)
 
     def _poll(self):
+        if self._closed:
+            return
         try:
             while True:
                 callback, value, error = self._jobs.get_nowait()
@@ -47,7 +50,7 @@ class AIStoryboardFrame(ttk.Frame):
                     callback(value)
         except queue.Empty:
             pass
-        self.after(100, self._poll)
+        self._poll_id = self.after(100, self._poll)
 
     def _run(self, label, work, done):
         for button in self._buttons: button.configure(state='disabled')
@@ -100,3 +103,7 @@ class AIStoryboardFrame(ttk.Frame):
             self.status_var.set(f'图片完成 {len(completed)}/{len(scenes)}，保存至 {out_dir}')
             if errors: messagebox.showerror('部分图片生成失败', '\n'.join(errors), parent=self)
         self._run(f'正在生成 {len(scenes)} 张分镜图片…', work, done)
+
+    def shutdown(self):
+        self._closed = True
+        self.after_cancel(self._poll_id)

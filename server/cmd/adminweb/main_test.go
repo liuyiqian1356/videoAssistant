@@ -113,3 +113,35 @@ func postForm(path string, form url.Values) *http.Request {
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	return r
 }
+
+func TestCardAIChoiceAndProtectedUpdate(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "cards.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{store: st, csrf: "test-csrf"}
+	form := url.Values{"csrf": {a.csrf}, "plan": {"lifetime"}, "count": {"1"}, "builtin_ai": {"on"}}
+	response := httptest.NewRecorder()
+	a.generate(response, postForm("/admin/generate", form))
+	if response.Code != 200 {
+		t.Fatal(response.Code)
+	}
+	cards, _ := st.List()
+	if len(cards) != 1 || !cards[0].CanUseBuiltinAI() {
+		t.Fatal("generation checkbox ignored")
+	}
+	for _, test := range []struct {
+		csrf, enabled string
+		status        int
+	}{{"wrong", "false", 403}, {a.csrf, "invalid", 400}, {a.csrf, "false", 200}} {
+		response = httptest.NewRecorder()
+		a.builtinAI(response, postForm("/admin/builtin-ai", url.Values{"csrf": {test.csrf}, "code": {cards[0].Code}, "enabled": {test.enabled}}))
+		if response.Code != test.status {
+			t.Fatal(response.Code, test.status)
+		}
+	}
+	card, _ := st.Lookup(cards[0].Code)
+	if card.CanUseBuiltinAI() {
+		t.Fatal("permission was not disabled")
+	}
+}

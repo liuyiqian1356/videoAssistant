@@ -35,3 +35,29 @@ class RoutingTests(unittest.TestCase):
             with self.assertRaises(ProviderError): client.complete('system','user')
 
 if __name__ == '__main__': unittest.main()
+
+class MetadataCacheTests(unittest.TestCase):
+    def setUp(self):
+        routing._models_cache = None
+
+    def tearDown(self):
+        routing._models_cache = None
+
+    def test_cache_separates_tokens_and_force_refreshes(self):
+        with patch.object(routing.store, 'load', return_value={'token': 'one'}) as identity, patch.object(routing.hwid, 'get_machine_id', return_value='machine'), patch.object(routing, '_relay', return_value={'text': {'enabled': True}}) as relay:
+            first = routing.server_models()
+            first['text']['enabled'] = False
+            self.assertTrue(routing.server_models()['text']['enabled'])
+            self.assertEqual(relay.call_count, 1)
+            routing.server_models(refresh=True)
+            self.assertEqual(relay.call_count, 2)
+            identity.return_value = {'token': 'two'}
+            routing.server_models()
+            self.assertEqual(relay.call_count, 3)
+            relay.assert_called_with('/api/ai/config', timeout=12)
+
+    def test_failed_config_is_not_cached(self):
+        with patch.object(routing.store, 'load', return_value={'token': 'one'}), patch.object(routing.hwid, 'get_machine_id', return_value='machine'), patch.object(routing, '_relay', side_effect=ProviderError('forbidden')) as relay:
+            for _ in range(2):
+                with self.assertRaises(ProviderError): routing.server_models()
+            self.assertEqual(relay.call_count, 2)

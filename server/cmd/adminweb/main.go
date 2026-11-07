@@ -31,6 +31,7 @@ var assets embed.FS
 var dashboard = template.Must(template.ParseFS(assets, "dashboard.tmpl", "layout.tmpl"))
 
 type row struct {
+	BuiltinAI                                                      bool
 	Code, Plan, Status, Machine, Created, Activated, Expires, Note string
 }
 
@@ -70,6 +71,7 @@ func main() {
 	mux.HandleFunc("/admin/generate", a.generate)
 	mux.HandleFunc("/admin/revoke", a.revoke)
 	mux.HandleFunc("/admin/rebind", a.rebind)
+	mux.HandleFunc("/admin/builtin-ai", a.builtinAI)
 	mux.HandleFunc("/admin/export.csv", a.export)
 	srv := &http.Server{Addr: addr, Handler: secureHeaders(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Printf("license admin listening on %s", addr)
@@ -139,7 +141,7 @@ func (a *app) render(w http.ResponseWriter, r *http.Request, status int, message
 		if v.Matches <= (page-1)*50 || len(v.Rows) >= 50 {
 			continue
 		}
-		v.Rows = append(v.Rows, row{Code: card.Code, Plan: string(card.Plan), Status: string(card.Status), Machine: card.MachineID, Created: formatTime(&card.CreatedAt), Activated: formatTime(card.ActivatedAt), Expires: formatTime(card.ExpiresAt), Note: card.Note})
+		v.Rows = append(v.Rows, row{BuiltinAI: card.CanUseBuiltinAI(), Code: card.Code, Plan: string(card.Plan), Status: string(card.Status), Machine: card.MachineID, Created: formatTime(&card.CreatedAt), Activated: formatTime(card.ActivatedAt), Expires: formatTime(card.ExpiresAt), Note: card.Note})
 	}
 	filters := url.Values{"q": {v.Query}, "status": {v.Status}, "plan": {v.Plan}}
 	if page > 1 {
@@ -206,7 +208,7 @@ func (a *app) generate(w http.ResponseWriter, r *http.Request) {
 		a.render(w, r, http.StatusBadRequest, "备注不能超过 200 字", nil)
 		return
 	}
-	codes, err := a.store.Generate(plan, count, note, randomCode)
+	codes, err := a.store.Generate(plan, count, note, randomCode, r.PostForm.Get("builtin_ai") == "on")
 	if err != nil {
 		log.Printf("generate cards: %v", err)
 		a.render(w, r, http.StatusInternalServerError, "生成失败，请稍后重试", nil)
@@ -282,9 +284,9 @@ func (a *app) export(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", "attachment; filename=licenses-"+time.Now().Format("20060102")+".csv")
 	_, _ = w.Write([]byte{0xef, 0xbb, 0xbf})
 	writer := csv.NewWriter(w)
-	_ = writer.Write([]string{"卡密", "套餐", "状态", "机器码", "创建时间", "激活时间", "到期时间", "备注"})
+	_ = writer.Write([]string{"卡密", "套餐", "状态", "机器码", "创建时间", "激活时间", "到期时间", "备注", "内置AI权限"})
 	for _, card := range cards {
-		_ = writer.Write([]string{card.Code, string(card.Plan), string(card.Status), card.MachineID, formatTime(&card.CreatedAt), formatTime(card.ActivatedAt), formatTime(card.ExpiresAt), safeCSVText(card.Note)})
+		_ = writer.Write([]string{card.Code, string(card.Plan), string(card.Status), card.MachineID, formatTime(&card.CreatedAt), formatTime(card.ActivatedAt), formatTime(card.ExpiresAt), safeCSVText(card.Note), strconv.FormatBool(card.CanUseBuiltinAI())})
 	}
 	writer.Flush()
 }
@@ -312,4 +314,20 @@ func randomCode() string {
 		out.WriteByte(alphabet[int(b)%len(alphabet)])
 	}
 	return out.String()
+}
+
+func (a *app) builtinAI(w http.ResponseWriter, r *http.Request) {
+	if !a.checkPost(w, r) {
+		return
+	}
+	code := strings.ToUpper(strings.TrimSpace(r.PostForm.Get("code")))
+	if code == "" || (r.PostForm.Get("enabled") != "true" && r.PostForm.Get("enabled") != "false") {
+		a.render(w, r, 400, "卡密或权限参数无效", nil)
+		return
+	}
+	if err := a.store.SetBuiltinAI(code, r.PostForm.Get("enabled") == "true"); err != nil {
+		a.render(w, r, 400, "卡密不存在或更新失败", nil)
+		return
+	}
+	a.render(w, r, 200, "内置 AI 权限已更新，下一次请求立即生效", nil)
 }

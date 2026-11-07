@@ -132,7 +132,7 @@ def main():
         sys.exit(1)
 
     root = tk.Tk()
-    root.title(f"{APP_NAME} v{APP_VERSION}  {DISCLAIMER}")
+    root.title(f"{APP_NAME} · {APP_VERSION}")
     root.geometry("1180x780")
     root.minsize(980, 680)
     theme.apply(root)

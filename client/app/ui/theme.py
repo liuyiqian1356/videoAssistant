@@ -6,19 +6,19 @@ import sys
 import tkinter as tk
 from tkinter import ttk
 
-SIDEBAR = "#1b2338"
+SIDEBAR = "#172435"
 SIDEBAR_HOVER = "#27324d"
-SIDEBAR_ACTIVE = "#334267"
+SIDEBAR_ACTIVE = "#304765"
 SIDEBAR_TEXT = "#c9d1e6"
-SIDEBAR_MUTED = "#7f8aa8"
+SIDEBAR_MUTED = "#a4b1c3"
 
-BG = "#f3f5fa"
+BG = "#f3f6fa"
 CARD = "#ffffff"
-FIELD = "#f0f2f8"
+FIELD = "#f1f5f9"
 BORDER = "#dfe3ee"
 TEXT = "#1f2937"
 MUTED = "#6b7280"
-ACCENT = "#3b6cf6"
+ACCENT = "#2563eb"
 ACCENT_HOVER = "#2f58d0"
 
 if sys.platform == "win32":
@@ -42,7 +42,7 @@ def apply(root):
 
     s.configure(".", background=BG, foreground=TEXT, font=FONT, bordercolor=BORDER, focuscolor=BG)
     s.configure("TFrame", background=BG)
-    s.configure("Card.TFrame", background=CARD, bordercolor=BORDER, relief="solid", borderwidth=1)
+    s.configure("Card.TFrame", background=CARD, bordercolor=BORDER, relief="flat", borderwidth=0)
     s.configure("TLabel", background=BG, foreground=TEXT)
     s.configure("Card.TLabel", background=CARD)
     s.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=FONT_SMALL)
@@ -71,10 +71,11 @@ def apply(root):
     ):
         root.option_add(f"*TCombobox*Listbox.{option}", value)
 
-    s.configure("TButton", background=CARD, bordercolor=BORDER, padding=(12, 6))
-    s.map("TButton", background=[("active", FIELD), ("disabled", BG)])
+    s.configure("TButton", background=FIELD, foreground=TEXT, borderwidth=0, relief="flat", padding=(14, 8))
+    s.layout("TButton", [("Button.padding", {"sticky": "nswe", "children": [("Button.label", {"sticky": "nswe"})]})])
+    s.map("TButton", background=[("disabled", BG), ("pressed", "#dbe5f1"), ("active", "#e3ebf5"), ("focus", "#e3ebf5")], foreground=[("disabled", MUTED), ("!disabled", TEXT)])
     s.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT, padding=(18, 7))
-    s.map("Accent.TButton", background=[("active", ACCENT_HOVER), ("disabled", "#a9bcf5")])
+    s.map("Accent.TButton", background=[("disabled", "#dce6fa"), ("pressed", ACCENT_HOVER), ("active", ACCENT_HOVER), ("focus", ACCENT_HOVER)], foreground=[("disabled", MUTED), ("!disabled", "white")])
 
     s.configure("TCheckbutton", background=BG)
     s.configure("Card.TCheckbutton", background=CARD)
@@ -109,6 +110,13 @@ def apply(root):
         ]}),
     ])
 
-    s.configure("Treeview", background=CARD, fieldbackground=CARD, bordercolor=BORDER, rowheight=26)
+    s.configure("Treeview", background=CARD, fieldbackground=CARD, bordercolor=BORDER, rowheight=30)
     s.configure("Treeview.Heading", background=FIELD, font=FONT_BOLD, padding=6)
     s.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", "#ffffff")])
+
+    s.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor=FIELD, borderwidth=0)
+
+    s.configure("Nav.TButton", background=SIDEBAR, foreground=SIDEBAR_TEXT, anchor="w", padding=(14, 9), font=FONT)
+    s.map("Nav.TButton", background=[("pressed", SIDEBAR_ACTIVE), ("active", SIDEBAR_HOVER), ("focus", SIDEBAR_HOVER)], foreground=[("!disabled", SIDEBAR_TEXT)])
+    s.configure("Selected.Nav.TButton", background=SIDEBAR_ACTIVE, foreground="white")
+    s.map("Selected.Nav.TButton", background=[("!disabled", SIDEBAR_ACTIVE)], foreground=[("!disabled", "white")])

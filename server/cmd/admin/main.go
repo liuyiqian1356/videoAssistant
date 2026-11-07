@@ -18,6 +18,7 @@ import (
 func main() {
 	op := flag.String("op", "", "operation: gen | revoke | list")
 	plan := flag.String("plan", "30d", "plan for gen: 30d | 365d | lifetime")
+	builtinAI := flag.Bool("builtin-ai", false, "allow server-funded built-in AI")
 	count := flag.Int("count", 1, "number of cards to generate")
 	code := flag.String("code", "", "card code for revoke")
 	note := flag.String("note", "", "optional note stored with generated cards")
@@ -35,7 +36,7 @@ func main() {
 		if _, ok := p.Duration(); !ok && p != store.PlanLifetime {
 			log.Fatalf("unknown plan %q (use 30d | 365d | lifetime)", *plan)
 		}
-		codes, err := st.Generate(p, *count, *note, randomCode)
+		codes, err := st.Generate(p, *count, *note, randomCode, *builtinAI)
 		if err != nil {
 			log.Fatalf("generate: %v", err)
 		}

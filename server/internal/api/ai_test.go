@@ -24,7 +24,7 @@ func aiFixture(t *testing.T) (*Server, string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	codes, err := st.Generate(store.PlanLifetime, 1, "AI test", func() string { return "TEST-AI-CARD-1234" })
+	codes, err := st.Generate(store.PlanLifetime, 1, "AI test", func() string { return "TEST-AI-CARD-1234" }, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,5 +225,30 @@ func TestUpstreamErrorMasksKey(t *testing.T) {
 	detail := upstreamError(response, m)
 	if strings.Contains(detail, "secret-image") || !strings.Contains(detail, "403") {
 		t.Fatal(detail)
+	}
+}
+
+func TestBuiltinAIPermissionIsCheckedLiveForAllCapabilities(t *testing.T) {
+	s, token, machine := aiFixture(t)
+	claims, _ := s.Signer.Verify(token)
+	if w := aiCall(s, token, machine, "text", true); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	if err := s.Store.SetBuiltinAI(claims.Card, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"text", "image", "vision"} {
+		for _, config := range []bool{true, false} {
+			w := aiCall(s, token, machine, kind, config)
+			if w.Code != 403 || !strings.Contains(w.Body.String(), "builtin_ai_not_allowed") {
+				t.Fatalf("%s config=%v: %d %s", kind, config, w.Code, w.Body.String())
+			}
+		}
+	}
+	if err := s.Store.SetBuiltinAI(claims.Card, true); err != nil {
+		t.Fatal(err)
+	}
+	if w := aiCall(s, token, machine, "text", true); w.Code != 200 {
+		t.Fatal("same activation token must work after permission restored", w.Code)
 	}
 }

@@ -1,6 +1,10 @@
 """Use personal credentials per capability, otherwise the licensed server relay."""
 import base64
 import json
+import copy
+import hashlib
+import threading
+import time
 import urllib.error
 import urllib.request
 from . import config
@@ -8,7 +12,7 @@ from .providers import ProviderError, make_chat_client, VolcengineImageClient, O
 from ..license import config as license_config, hwid, store
 
 
-def _relay(path, **fields):
+def _relay(path, *, timeout=430, **fields):
     token = store.load().get('token')
     if not token:
         raise ProviderError('使用内置 AI 前请先激活软件')
@@ -17,7 +21,7 @@ def _relay(path, **fields):
         data=json.dumps(body).encode('utf-8'),
         headers={'Content-Type': 'application/json'}, method='POST')
     try:
-        with urllib.request.urlopen(req, timeout=430) as response:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
             return json.loads(response.read(24 * 1024 * 1024 + 1024).decode('utf-8'))
     except urllib.error.HTTPError as exc:
         try:
@@ -29,8 +33,22 @@ def _relay(path, **fields):
         raise ProviderError('无法连接内置 AI 服务，请检查网络或配置个人 API Key') from exc
 
 
-def server_models():
-    return _relay('/api/ai/config')
+_models_lock = threading.Lock()
+_models_cache = None
+
+
+def server_models(*, refresh=False):
+    """Cache public metadata briefly; generation always checks live server permissions."""
+    global _models_cache
+    identity = (license_config.SERVER_URL,
+                hashlib.sha256(store.load().get('token', '').encode()).digest(),
+                hwid.get_machine_id())
+    with _models_lock:
+        if not refresh and _models_cache and _models_cache[0] == identity and time.monotonic() < _models_cache[1]:
+            return copy.deepcopy(_models_cache[2])
+        result = _relay('/api/ai/config', timeout=12)
+        _models_cache = (identity, time.monotonic() + 30, copy.deepcopy(result))
+        return result
 
 
 class ServerChatClient:

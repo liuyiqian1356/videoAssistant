@@ -56,6 +56,8 @@ class WorkPanel(ttk.Frame):
         self._running = False
         self._repair_paths = []
         self._stop = threading.Event()
+        self._closed = False
+        self._worker = None
 
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(2, weight=1)
@@ -395,7 +397,8 @@ class WorkPanel(ttk.Frame):
                 total_failed += failed
             self._queue.put(("done", (total_ok, total_failed)))
 
-        threading.Thread(target=worker, daemon=True).start()
+        self._worker = threading.Thread(target=worker, daemon=True)
+        self._worker.start()
         self.after(100, self._drain)
 
     def _find_repairs(self):
@@ -425,6 +428,8 @@ class WorkPanel(ttk.Frame):
     def repair(self):
         if self._running or not pending_count(self._repair_paths):
             return
+        self.filter_var.set(ALL_WORKS)
+        self._render_logs()
         paths = list(self._repair_paths)
         self._running = True
         self._stop.clear()
@@ -445,7 +450,8 @@ class WorkPanel(ttk.Frame):
                 except Exception as exc:
                     self._queue.put(("log", ("修复", "delivery", f"修复任务失败 — {exc}")))
             self._queue.put(("repair_done", None))
-        threading.Thread(target=worker, daemon=True).start()
+        self._worker = threading.Thread(target=worker, daemon=True)
+        self._worker.start()
         self.after(100, self._drain)
 
     def stop(self):
@@ -454,6 +460,8 @@ class WorkPanel(ttk.Frame):
         self.status_var.set("正在停止…")
 
     def _drain(self):
+        if self._closed:
+            return
         try:
             while True:
                 kind, payload = self._queue.get_nowait()
@@ -531,3 +539,9 @@ class WorkPanel(ttk.Frame):
     def clear_logs(self):
         self._log.clear()
         self._render_logs()
+
+    def shutdown(self):
+        self._closed = True
+        self._stop.set()
+        if self._worker and self._worker.is_alive():
+            self._worker.join(timeout=0.2)

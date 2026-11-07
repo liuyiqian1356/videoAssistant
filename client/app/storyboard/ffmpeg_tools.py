@@ -40,6 +40,7 @@ def probe_duration_seconds(path: Path) -> float:
                 str(path),
             ],
             check=True,
+            timeout=30,
             capture_output=True,
             text=True,
             encoding="utf-8", errors="replace",
