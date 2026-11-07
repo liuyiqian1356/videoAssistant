@@ -34,6 +34,8 @@ GitHub Actions 构建完成后，在客户端目录运行以下命令。脚本�
 python3 tools/sync_windows_artifact.py --run <运行编号>
 ```
 
+后续发布默认执行 `python3 tools/sync_windows_artifact.py --latest`。脚本自动匹配当前提交的 Windows 构建、等待成功、通过 GitHub API 下载 ZIP 并核对 GitHub 提供的 SHA-256，再更新 dist。GitHub CLI 支持项目本地路径 `.local-tools/gh/bin/gh`，首次需完成一次官方登录授权，后续复用系统凭据存储，不需要反复点击浏览器下载。
+
 使用浏览器下载 Actions 产物 ZIP 时，也可直接同步，并用产物页显示的 SHA-256 校验下载文件。
 
 ```bash

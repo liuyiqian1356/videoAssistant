@@ -1,17 +1,83 @@
 """Install the current release's Windows Actions artifact into client/dist."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 CLIENT = Path(__file__).resolve().parents[1]
 REPOSITORY = "liuyiqian1356/videoAssistant"
 SIDECARS = ("THIRD_PARTY_NOTICES.txt", "FFmpeg-GPLv3-LICENSE.txt", "ffmpeg-build-info.txt")
+
+
+def github_cli():
+    system = shutil.which("gh")
+    local = CLIENT.parent / ".local-tools/gh/bin/gh"
+    if system:
+        return system
+    if local.is_file():
+        return str(local)
+    raise ValueError("找不到 GitHub CLI，请先安装并完成一次 gh auth login")
+
+
+def gh_json(gh, *args):
+    result = subprocess.run([gh, *args], check=True, capture_output=True, text=True)
+    return json.loads(result.stdout)
+
+
+def latest_run(gh, commit):
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        runs = gh_json(gh, "run", "list", "-R", REPOSITORY, "--workflow", "windows-x64.yml",
+                       "--commit", commit, "--event", "push", "--limit", "20", "--json", "databaseId,headSha")
+        matches = [run for run in runs if run.get("headSha") == commit]
+        if matches:
+            return str(max(matches, key=lambda run: run["databaseId"])["databaseId"])
+        time.sleep(5)
+    raise ValueError("未找到本次提交的 Windows 构建，请确认发布提交已经推送并触发 Actions")
+
+
+def download_run(gh, run_id, version, stage, expected_commit=None):
+    subprocess.run([gh, "run", "watch", run_id, "-R", REPOSITORY, "--exit-status", "--interval", "20"], check=True)
+    run = gh_json(gh, "api", f"repos/{REPOSITORY}/actions/runs/{run_id}")
+    if run.get("conclusion") != "success":
+        raise ValueError("Windows 构建尚未成功，不替换现有 EXE")
+    if expected_commit and run.get("head_sha") != expected_commit:
+        raise ValueError("构建提交与本地发布提交不一致，不下载其他提交的 EXE")
+    if run.get("path", "").split("@")[0] != ".github/workflows/windows-x64.yml":
+        raise ValueError("指定运行不是 Windows x64 打包工作流")
+    result = gh_json(gh, "api", f"repos/{REPOSITORY}/actions/runs/{run_id}/artifacts", "--paginate", "--slurp")
+    artifacts = [item for page in result for item in page.get("artifacts", [])
+                 if item.get("name") == f"videoAssistant-windows-x64-{version}" and not item.get("expired")]
+    if len(artifacts) != 1:
+        raise ValueError("没有唯一匹配当前版本的未过期产物")
+    artifact = artifacts[0]
+    digest = artifact.get("digest", "")
+    if not digest.startswith("sha256:") or len(digest) != 71:
+        raise ValueError("GitHub 未提供有效的产物 SHA-256，不覆盖现有 EXE")
+    archive = stage / "windows-artifact.zip"
+    with archive.open("wb") as target:
+        subprocess.run([gh, "api", f"repos/{REPOSITORY}/actions/artifacts/{artifact['id']}/zip"],
+                       stdout=target, check=True)
+    return archive, digest[7:]
+
+
+def extract_verified(archive, stage, files, sha256=None):
+    if sha256:
+        with archive.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest != sha256.lower():
+            raise ValueError("ZIP 的 SHA-256 与 GitHub Artifact 不一致")
+    with zipfile.ZipFile(archive) as contents:
+        for name in files:
+            with contents.open(name) as stream, (stage / name).open("wb") as target:
+                shutil.copyfileobj(stream, target)
 
 
 def verify_exe(path):
@@ -30,6 +96,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--archive", type=Path, help="浏览器下载的 Actions ZIP")
     source.add_argument("--run", help="Actions 运行编号，需要已登录的 GitHub CLI")
+    source.add_argument("--latest", action="store_true", help="自动找到当前提交的构建，等待成功并下载校验到 dist")
     parser.add_argument("--sha256", help="浏览器下载 ZIP 的 GitHub Artifact SHA-256")
     args = parser.parse_args()
     if args.sha256 and not args.archive:
@@ -45,22 +112,19 @@ def main():
     with tempfile.TemporaryDirectory(prefix=".windows-artifact-", dir=dist) as temporary:
         stage = Path(temporary)
         if args.archive:
-            if args.sha256:
-                with args.archive.open("rb") as stream:
-                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                if digest != args.sha256.lower():
-                    raise ValueError("ZIP 的 SHA-256 与 GitHub Artifact 不一致")
-            with zipfile.ZipFile(args.archive) as archive:
-                for name in files:
-                    with archive.open(name) as stream, (stage / name).open("wb") as target:
-                        shutil.copyfileobj(stream, target)
+            extract_verified(args.archive, stage, files, args.sha256)
         else:
-            gh = shutil.which("gh")
-            if gh is None:
-                raise ValueError("找不到 GitHub CLI。可从浏览器下载 ZIP 后使用 --archive。")
-            subprocess.run([gh, "run", "watch", args.run, "-R", REPOSITORY, "--exit-status"], check=True)
-            subprocess.run([gh, "run", "download", args.run, "-R", REPOSITORY,
-                            "-n", f"videoAssistant-windows-x64-{version}", "-D", str(stage)], check=True)
+            gh = github_cli()
+            subprocess.run([gh, "auth", "status", "--hostname", "github.com"], check=True)
+            if args.latest:
+                dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no", "--", "app"],
+                                                cwd=CLIENT, text=True).strip()
+                if dirty:
+                    raise ValueError("客户端源码尚有未提交修改，请先提交并推送本次发布，再自动匹配构建")
+            commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=CLIENT, text=True).strip() if args.latest else None
+            run_id = latest_run(gh, commit) if args.latest else args.run
+            archive, digest = download_run(gh, run_id, version, stage, commit)
+            extract_verified(archive, stage, files, digest)
 
         verify_exe(stage / exe)
         if any(not (stage / name).stat().st_size for name in SIDECARS):
