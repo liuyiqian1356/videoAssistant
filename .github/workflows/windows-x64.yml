@@ -50,6 +50,9 @@ jobs:
       - name: Build and verify EXE
         shell: cmd
         run: call build_windows.bat
+      - name: Client regression checks
+        shell: cmd
+        run: .venv-win\Scripts\python.exe -m unittest discover -s tests
       - uses: actions/upload-artifact@v4
         with:
           name: videoAssistant-windows-x64-${{ steps.release.outputs.version }}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"license-mvp/server/internal/aiconfig"
@@ -15,11 +16,12 @@ var aiSlots = make(chan struct{}, 4)
 var aiHTTP = &http.Client{Timeout: 150 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
 
 type aiRequest struct {
-	Token     string `json:"token"`
-	MachineID string `json:"machine_id"`
-	Kind      string `json:"kind"`
-	System    string `json:"system"`
-	Prompt    string `json:"prompt"`
+	Token     string   `json:"token"`
+	MachineID string   `json:"machine_id"`
+	Kind      string   `json:"kind"`
+	System    string   `json:"system"`
+	Prompt    string   `json:"prompt"`
+	Images    []string `json:"images,omitempty"`
 }
 
 func (s *Server) aiAuth(w http.ResponseWriter, r *http.Request) (aiRequest, string, bool) {
@@ -29,7 +31,7 @@ func (s *Server) aiAuth(w http.ResponseWriter, r *http.Request) (aiRequest, stri
 		writeJSON(w, 405, map[string]string{"message": "仅支持 POST"})
 		return q, "", false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 	if json.NewDecoder(r.Body).Decode(&q) != nil {
 		writeJSON(w, 400, map[string]string{"message": "参数格式错误"})
 		return q, "", false
@@ -56,16 +58,31 @@ func (s *Server) AIConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 503, map[string]string{"message": "AI 配置读取失败"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"text": aiconfig.Public(c.Text), "image": aiconfig.Public(c.Image)})
+	writeJSON(w, 200, map[string]any{"text": aiconfig.Public(c.Text), "image": aiconfig.Public(c.Image), "vision": aiconfig.Public(c.Vision)})
 }
 func (s *Server) AIGenerate(w http.ResponseWriter, r *http.Request) {
 	q, card, ok := s.aiAuth(w, r)
 	if !ok {
 		return
 	}
-	if q.Kind != "text" && q.Kind != "image" || strings.TrimSpace(q.Prompt) == "" || len(q.Prompt) > 12000 || len(q.System) > 8000 {
+	if q.Kind != "text" && q.Kind != "image" && q.Kind != "vision" || strings.TrimSpace(q.Prompt) == "" || len(q.Prompt) > 12000 || len(q.System) > 8000 {
 		writeJSON(w, 400, map[string]string{"message": "生成参数不正确"})
 		return
+	}
+	if len(q.Images) > 8 || (q.Kind == "vision" && len(q.Images) == 0) {
+		writeJSON(w, 400, map[string]string{"message": "视觉分析需要 1–8 张关键帧"})
+		return
+	}
+	for _, image := range q.Images {
+		const prefix = "data:image/jpeg;base64,"
+		if !strings.HasPrefix(image, prefix) || len(image) > 1<<20 {
+			writeJSON(w, 400, map[string]string{"message": "图片格式或大小不正确"})
+			return
+		}
+		if _, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(image, prefix)); err != nil {
+			writeJSON(w, 400, map[string]string{"message": "图片编码不正确"})
+			return
+		}
 	}
 	if !s.allow("ai:"+card, 36, time.Minute) {
 		writeJSON(w, 429, map[string]string{"message": "AI 请求过于频繁，请稍后再试"})
@@ -87,6 +104,9 @@ func (s *Server) AIGenerate(w http.ResponseWriter, r *http.Request) {
 	if q.Kind == "image" {
 		m = c.Image
 	}
+	if q.Kind == "vision" {
+		m = c.Vision
+	}
 	if !m.Enabled || m.APIKey == "" || m.Model == "" {
 		writeJSON(w, 503, map[string]string{"message": "后台尚未启用该内置模型，请配置个人 API Key 或联系管理员"})
 		return
@@ -100,9 +120,17 @@ func (s *Server) AIGenerate(w http.ResponseWriter, r *http.Request) {
 		endpoint = "https://api.deepseek.com"
 	}
 	var body map[string]any
-	if q.Kind == "text" {
+	if q.Kind != "image" {
 		endpoint += "/chat/completions"
 		body = map[string]any{"model": m.Model, "messages": []map[string]string{{"role": "system", "content": q.System}, {"role": "user", "content": q.Prompt}}, "stream": false, "max_tokens": 4096}
+		if q.Kind == "vision" {
+			content := []map[string]any{{"type": "text", "text": q.Prompt}}
+			for _, image := range q.Images {
+				content = append(content, map[string]any{"type": "image_url", "image_url": map[string]string{"url": image}})
+			}
+			body["messages"] = []map[string]any{{"role": "system", "content": q.System}, {"role": "user", "content": content}}
+			body["thinking"] = map[string]string{"type": "disabled"}
+		}
 		if m.Provider == "deepseek" {
 			body["thinking"] = map[string]string{"type": "disabled"}
 		}
@@ -147,7 +175,7 @@ func (s *Server) AIGenerate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 502, map[string]string{"message": "AI 返回格式异常"})
 		return
 	}
-	if q.Kind == "text" && len(payload.Choices) > 0 && payload.Choices[0].Message.Content != "" {
+	if q.Kind != "image" && len(payload.Choices) > 0 && payload.Choices[0].Message.Content != "" {
 		writeJSON(w, 200, map[string]string{"text": payload.Choices[0].Message.Content})
 		return
 	}

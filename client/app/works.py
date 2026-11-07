@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from .ai_storyboard.generator import generate_storyboard
+from .ai_storyboard.work_title import generate_work_identity
 from .ai_storyboard.providers import ProviderError
 from .cost_report import service as cost_service
 from .cost_report.word_export import export_docx as export_cost_docx
@@ -74,6 +75,7 @@ class WorkRequest:
     cost_template_path: Path | None = None
     video_settings: VideoSettings | None = None
     deliver_editor_capture: bool = False
+    generated_synopsis: str = ""
 
 
 def list_videos(folder: Path) -> list[Path]:
@@ -110,6 +112,19 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
     per-deliverable failures -- they're logged and counted instead, so one
     bad episode doesn't abort the whole work."""
     videos = list_videos(req.input_dir)
+    if req.mode in VIDEO_MODES and videos:
+        progress("正在分析内容并生成新剧名", None)
+        log("main", f"《{req.title}》：开始根据内容生成新剧名和简介")
+        try:
+            identity = generate_work_identity(req.input_dir, req.title, videos, should_stop, log)
+        except Exception as exc:
+            log("main", f"生成新剧名失败 — {exc}")
+            return 0, len(videos)
+        if identity is None or should_stop():
+            return 0, 0
+        title, synopsis = identity
+        req = dataclasses.replace(req, title=title, generated_synopsis=synopsis)
+        log("main", f"新剧名：《{req.title}》")
     out_dir = Path(req.output_dir) / _safe_name(req.title)
     if req.mode in VIDEO_MODES and out_dir.resolve() == req.input_dir.resolve():
         log("main", "输出作品目录与输入目录相同，请另选输出目录，避免覆盖源视频。")
@@ -227,14 +242,15 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
     episode_count = str(len(videos))
     if (video_mode or req.deliver_poster) and not should_stop():
         try:
-            synopsis, episode_count = package_assets.export_metadata(req.input_dir, out_dir, req.title, videos)
+            synopsis, episode_count = package_assets.export_metadata(req.input_dir, out_dir, req.title, videos, synopsis=req.generated_synopsis)
             log("delivery", "作品资料已整理：简介.txt、集数.txt")
         except (OSError, UnicodeError) as exc:
             log("delivery", f"作品资料整理失败 — {exc}")
 
     if req.deliver_poster and videos and not should_stop():
         try:
-            package_assets.export_poster(req.input_dir, out_dir, req.title, synopsis, videos[0], log, should_stop)
+            package_assets.export_poster(req.input_dir, out_dir, req.title, synopsis, videos[0], log, should_stop,
+                                         reuse_source=not bool(req.generated_synopsis), videos=videos)
         except Exception as exc:
             log("delivery", f"海报生成失败 — {exc}")
 
@@ -244,7 +260,7 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
             if episode_count.strip() == str(len(videos)):
                 duration = sum(probe_duration_seconds(video) for video in videos)
             path = export_cost_png(req.input_dir, out_dir, req.title, episode_count, duration,
-                                   req.cost_template_path, should_stop)
+                                   req.cost_template_path, should_stop, reuse_source=not bool(req.generated_synopsis))
             if path:
                 log("delivery", f"成本配置 PNG 已交付：{path.name}")
         except Exception as exc:
@@ -252,11 +268,11 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
 
     client = None
     if req.deliver_engineering and not should_stop():
-        from .ai_storyboard.routing import chat_client
+        from .ai_storyboard.routing import vision_client
         try:
-            client = chat_client()
+            client = vision_client()
         except Exception as exc:
-            log("delivery", f"AI 文案不可用，工程图仍将生成关键帧 — {exc}")
+            log("delivery", f"视觉模型不可用，工程图仅包含关键帧和识别文字 — {exc}")
 
     episodes = []
     engineering_dir = out_dir / "AI分镜工程图"
@@ -293,7 +309,8 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
             progress(f"{stage} · 生成交付内容", None)
             if req.deliver_report:
                 try:
-                    path = export_analysis_docx(analysis, out_dir / f"{video.stem}_分镜分析.docx", title=f"{video.stem} 分镜分析")
+                    report_title = f"{_safe_name(req.title)}-第{i}集" if video_mode else video.stem
+                    path = export_analysis_docx(analysis, out_dir / f"{report_title}_分镜分析.docx", title=f"{report_title} 分镜分析")
                     log("delivery", f"分镜分析报告已生成：{path.name}")
                 except Exception as e:
                     log("delivery", f"{video.stem} 分镜分析报告生成失败 — {e}")
@@ -301,7 +318,7 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
                 _deliver_clips(video, analysis, out_dir, log, should_stop)
             if req.deliver_engineering and not should_stop():
                 try:
-                    episode = workbench.export_episode(engineering_dir, i, video, analysis, client, log, should_stop)
+                    episode = workbench.export_episode(engineering_dir, i, video, analysis, client, log, should_stop, title=req.title)
                     if episode is not None:
                         episodes.append(episode)
                 except Exception as exc:

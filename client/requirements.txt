@@ -9,7 +9,7 @@ numpy>=1.26
 # app.cost_report.word_export
 python-docx>=1.1
 
-# app.ai_storyboard.* has no extra dependency -- it's stdlib urllib/json only.
+# AI HTTP clients use stdlib urllib/json and Pillow for frame preparation.
 
 # app.storyboard.* (analyzes an EXISTING video -- not to be confused with
 # app.ai_storyboard, which generates a new one). Also needs ffmpeg + ffprobe

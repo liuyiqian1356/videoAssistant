@@ -1,57 +1,413 @@
-"""Personal AI settings; blank keys use the administrator's server relay."""
+"""Sidebar-style AI configuration with independent capability routing."""
+import copy
+import queue
+import threading
 import tkinter as tk
-from tkinter import ttk
-from ..ai_storyboard import config
-from ..ai_storyboard.routing import image_settings
+from pathlib import Path
+from tkinter import filedialog, ttk
 
-PROVIDERS = {'volcengine': '火山引擎 Ark（豆包）', 'deepseek': 'DeepSeek'}
-DEFAULT_MODELS = {'volcengine': '', 'deepseek': 'deepseek-flash'}
+from ..ai_storyboard import config
+from ..ai_storyboard.providers import ProviderError, validate_base_url, list_models, model_choices
+from ..ai_storyboard import routing
+from ..ai_storyboard import model_catalog
+from . import theme
+
+PROVIDERS = {"deepseek": "DeepSeek", "volcengine": "火山方舟", "openai": "OpenAI / ChatGPT"}
+CHOICES = {"builtin": "后台内置", **PROVIDERS}
+
+
+class AIConfigDialog(ttk.Frame):
+    def __init__(self, window, data):
+        super().__init__(window, padding=16)
+        self.pack(fill="both", expand=True)
+        style = ttk.Style(self)
+        style.configure("AIConfig.TFrame", background=theme.CARD, borderwidth=0, relief="flat")
+        # These are form containers, not nested cards. Inheriting Card.TFrame
+        # draws borders through the gaps between form rows and around actions.
+        style.layout("AIConfig.TFrame", [])
+        for name, background, foreground in (
+            ("AIConfig.TButton", theme.FIELD, theme.TEXT),
+            ("AIConfigSave.TButton", theme.ACCENT, "#ffffff"),
+            ("AIConfigNav.TButton", theme.SIDEBAR, "#ffffff"),
+        ):
+            style.configure(name, background=background, foreground=foreground,
+                            borderwidth=0, relief="flat", padding=(12, 8), font=theme.FONT)
+            style.layout(name, [("Button.padding", {"sticky": "nswe", "children": [
+                ("Button.label", {"sticky": "nswe"}),
+            ]})])
+        style.map("AIConfig.TButton", background=[("pressed", theme.BORDER),
+                  ("active", "#e3e9f5"), ("focus", "#e3e9f5")])
+        style.map("AIConfigSave.TButton", background=[("pressed", theme.ACCENT_HOVER),
+                  ("active", theme.ACCENT_HOVER), ("focus", theme.ACCENT_HOVER)])
+        self.data = config.settings(data)
+        self.saved = False
+        self.events = queue.Queue()
+        self.model_widgets = {}
+        self.custom_model_widgets = {}
+        self.model_status = {}
+        self.model_requests = {}
+        self.model_loaded = {}
+        self.status = tk.StringVar(value="个人 Key 优先；对应 Key 留空时使用后台内置模型。")
+        self.selections = {
+            kind: tk.StringVar(value=CHOICES.get(self.data.get(f"{kind}_provider"), "后台内置"))
+            for kind in ("text", "image", "vision")
+        }
+        self.profiles = {}
+        for provider, profile in self.data["providers"].items():
+            self.profiles[provider] = {}
+            for key, value in profile.items():
+                variable = tk.BooleanVar(value=value) if isinstance(value, bool) else tk.StringVar(value=str(value))
+                self.profiles[provider][key] = variable
+            self.profiles[provider].setdefault("image_api_key", tk.StringVar(value=""))
+
+        self.columnconfigure(1, weight=1)
+        self.rowconfigure(1, weight=1)
+        ttk.Label(self, text="AI 服务配置", style="Title.TLabel").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, 14))
+        sidebar = tk.Frame(self, bg=theme.SIDEBAR, width=172)
+        sidebar.grid(row=1, column=0, sticky="ns")
+        sidebar.grid_propagate(False)
+        container = ttk.Frame(self)
+        container.grid(row=1, column=1, sticky="nsew", padx=(14, 0))
+        container.columnconfigure(0, weight=1)
+        container.rowconfigure(0, weight=1)
+        self.canvas = tk.Canvas(container, bg=theme.CARD, highlightthickness=0, borderwidth=0)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(container, orient="vertical", command=self.canvas.yview)
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        self.canvas.configure(yscrollcommand=scrollbar.set)
+        content = ttk.Frame(self.canvas, style="AIConfig.TFrame", padding=20)
+        content.columnconfigure(0, weight=1)
+        item = self.canvas.create_window(0, 0, anchor="nw", window=content)
+        self.canvas.bind("<Configure>", lambda event: self.canvas.itemconfigure(item, width=event.width))
+        content.bind("<Configure>", lambda _event: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+
+        def scroll(event):
+            widget = self.winfo_containing(event.x_root, event.y_root)
+            if widget is not None and str(widget).startswith(str(self.canvas)):
+                delta = -int(event.delta / 120) if abs(event.delta) >= 120 else -event.delta
+                self.canvas.yview_scroll(delta, "units")
+
+        window.bind("<MouseWheel>", scroll, add=True)
+        self.pages = {"models": self._models_page(content)}
+        for provider in PROVIDERS:
+            self.pages[provider] = self._provider_page(content, provider)
+        style = ttk.Style(self)
+        style.configure(
+            "AIConfigNav.TButton", background=theme.SIDEBAR, foreground="#ffffff",
+            bordercolor=theme.SIDEBAR, lightcolor=theme.SIDEBAR, darkcolor=theme.SIDEBAR,
+            relief="flat", borderwidth=0, anchor="w", padding=(14, 13), font=theme.FONT,
+            focuscolor="#ffffff",
+        )
+        style.map(
+            "AIConfigNav.TButton",
+            background=[("selected", theme.SIDEBAR_ACTIVE), ("active", theme.SIDEBAR_HOVER),
+                        ("focus", theme.SIDEBAR_HOVER)],
+            foreground=[("selected", "#ffffff"), ("active", "#ffffff")],
+            bordercolor=[("focus", "#8baaff"), ("selected", theme.SIDEBAR_ACTIVE),
+                         ("active", theme.SIDEBAR_HOVER)],
+        )
+        self.nav = {}
+        for row, (key, label) in enumerate([("models", "模型选择"), *PROVIDERS.items()]):
+            button = ttk.Button(
+                sidebar, text=label, style="AIConfigNav.TButton",
+                command=lambda key=key: self.show(key),
+            )
+            button.grid(row=row, column=0, sticky="ew", padx=6, pady=3)
+            self.nav[key] = button
+        sidebar.columnconfigure(0, weight=1)
+        footer = ttk.Frame(self)
+        footer.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        footer.columnconfigure(0, weight=1)
+        ttk.Label(footer, textvariable=self.status, wraplength=560).grid(row=0, column=0, sticky="w")
+        ttk.Button(footer, text="保存配置", style="AIConfigSave.TButton", command=self.save).grid(row=0, column=1, padx=(12, 0))
+        self.show("models")
+        self.after(100, self._poll)
+
+    def show(self, key):
+        for name, page in self.pages.items():
+            page.grid_remove()
+            self.nav[name].state(["selected"] if name == key else ["!selected"])
+        self.pages[key].grid(row=0, column=0, sticky="nsew")
+        self.canvas.yview_moveto(0)
+        if key in PROVIDERS:
+            self.refresh_models(key, automatic=True)
+
+    def _models_page(self, parent):
+        page = ttk.Frame(parent, style="AIConfig.TFrame")
+        page.columnconfigure(1, weight=1)
+        ttk.Label(page, text="模型选择", style="Section.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 18))
+        for row, (kind, label) in enumerate((
+            ("text", "文字生成服务"), ("image", "海报生成模型"), ("vision", "分镜视觉模型"),
+        ), start=1):
+            options = CHOICES if kind == "text" else {k: v for k, v in CHOICES.items() if k != "deepseek"}
+            ttk.Label(page, text=label, style="Card.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 18), pady=10)
+            ttk.Combobox(page, values=list(options.values()), textvariable=self.selections[kind],
+                         state="readonly", width=30).grid(row=row, column=1, sticky="ew", pady=10)
+        ttk.Label(
+            page, text="使用后台内置模型无需填写 Key。\n使用个人模型时，在左侧服务商页面填写 Key，再从列表选择模型。\n文字、海报和分镜视觉可分别选择服务商。",
+            style="Muted.TLabel", wraplength=470, justify="left",
+        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=22)
+        return page
+
+    def _provider_page(self, parent, provider):
+        page = ttk.Frame(parent, style="AIConfig.TFrame")
+        page.columnconfigure(1, weight=1)
+        variables = self.profiles[provider]
+        ttk.Label(page, text=PROVIDERS[provider], style="Section.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+        ttk.Label(page, text="API Key", style="Card.TLabel").grid(row=1, column=0, sticky="w", pady=6)
+        key_entry = ttk.Entry(page, textvariable=variables["api_key"], show="•", width=32)
+        key_entry.grid(row=1, column=1, sticky="ew", pady=6)
+        key_entry.bind("<FocusOut>", lambda _event: self.refresh_models(provider, automatic=True))
+        key_entry.bind("<Return>", lambda _event: self.refresh_models(provider))
+        fetch = ttk.Frame(page, style="AIConfig.TFrame")
+        fetch.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(4, 12))
+        ttk.Button(fetch, text="刷新模型列表", style="AIConfig.TButton",
+                   command=lambda: self.refresh_models(provider)).pack(side="left")
+        self.model_status[provider] = tk.StringVar(value=self._bundled_status())
+        ttk.Label(page, textvariable=self.model_status[provider], style="Muted.TLabel",
+                  wraplength=500).grid(row=3, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        fields = [("文字模型", "model", "text")]
+        if provider != "deepseek":
+            fields += [("海报模型", "image_model", "image"), ("分镜视觉模型", "vision_model", "vision")]
+        self.model_widgets[provider] = {}
+        self.custom_model_widgets[provider] = {}
+        for row, (label, key, kind) in enumerate(fields, start=4):
+            ttk.Label(page, text=label, style="Card.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 14), pady=4)
+            saved = variables[key].get().strip()
+            choices = model_catalog.merge_choices(provider, kind, [], saved)
+            if not saved and choices:
+                variables[key].set(choices[0])
+            widget = ttk.Combobox(page, textvariable=variables[key], values=choices, state="readonly", width=30)
+            widget.grid(row=row, column=1, sticky="ew", pady=4)
+            self.model_widgets[provider][kind] = widget
+        row = len(fields) + 4
+        buttons = ttk.Frame(page, style="AIConfig.TFrame")
+        buttons.grid(row=row, column=0, columnspan=2, sticky="w", pady=(12, 8))
+        for kind, label in (("text", "测试文字"), ("vision", "测试视觉"), ("image", "测试海报")):
+            if provider == "deepseek" and kind != "text":
+                continue
+            ttk.Button(buttons, text=label, style="AIConfig.TButton",
+                       command=lambda kind=kind: self.test(provider, kind)).pack(side="left", padx=(0, 8))
+        ttk.Label(page, text="一个 Key 默认用于该服务商的所有模型，留空则使用后台内置。\n测试会发起真实请求，图片测试会消耗图片额度。",
+                  style="Muted.TLabel", wraplength=510).grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=6)
+        advanced = ttk.Frame(page, style="AIConfig.TFrame")
+        advanced.columnconfigure(1, weight=1)
+        toggle = ttk.Button(page, text="展开高级设置", style="AIConfig.TButton")
+        toggle.grid(row=row + 2, column=0, columnspan=2, sticky="w", pady=(14, 4))
+
+        def toggle_advanced():
+            if advanced.winfo_manager():
+                advanced.grid_remove()
+                toggle.configure(text="展开高级设置")
+            else:
+                advanced.grid(row=row + 3, column=0, columnspan=2, sticky="ew", pady=8)
+                toggle.configure(text="收起高级设置")
+        toggle.configure(command=toggle_advanced)
+        custom = [("自定义接口地址", "base_url", False)]
+        if provider == "openai":
+            custom.append(("接口格式", "protocol", False))
+        if provider != "deepseek":
+            custom.append(("独立图片 Key（可选）", "image_api_key", True))
+        custom += [(label + "（全部／自定义）", key, False) for label, key, _kind in fields]
+        if provider == "openai":
+            custom.append(("海报 Responses 主模型（可选）", "poster_response_model", False))
+        for index, (label, key, secret) in enumerate(custom):
+            ttk.Label(advanced, text=label, style="Card.TLabel").grid(row=index, column=0, sticky="w", padx=(0, 12), pady=4)
+            if key == "protocol":
+                widget = ttk.Combobox(advanced, values=("responses", "chat"), textvariable=variables[key], state="readonly", width=26)
+            elif key in ("model", "image_model", "vision_model"):
+                saved = variables[key].get().strip()
+                choices = list(dict.fromkeys(([saved] if saved else []) + model_catalog.all_choices(provider)))
+                widget = ttk.Combobox(advanced, textvariable=variables[key], values=choices, width=26)
+                kind = {"model": "text", "image_model": "image", "vision_model": "vision"}[key]
+                self.custom_model_widgets[provider][kind] = widget
+            else:
+                widget = ttk.Entry(advanced, textvariable=variables[key], show="•" if secret else "", width=26)
+            widget.grid(row=index, column=1, sticky="ew", pady=4)
+            if key in ("base_url", "image_api_key"):
+                widget.bind("<FocusOut>", lambda _event: self.refresh_models(provider, automatic=True))
+        ttk.Label(advanced, text="仅在使用代理、独立图片 Key 或未列出的模型／Endpoint 时修改。\n超时、重试次数和分析并发由程序自动管理。",
+                  style="Muted.TLabel", wraplength=500).grid(row=len(custom), column=0, columnspan=2, sticky="w", pady=8)
+        return page
+
+    @staticmethod
+    def _bundled_status():
+        return f"已加载内置模型列表（{model_catalog.UPDATED_AT}），无需 Key 即可选择。填写 Key 后可刷新账号列表。"
+
+    def _model_signature(self, provider):
+        variables = self.profiles[provider]
+        return tuple(variables[key].get().strip() for key in ("base_url", "api_key", "image_api_key"))
+
+    def refresh_models(self, provider, automatic=False):
+        signature = self._model_signature(provider)
+        base, key, image_key = signature
+        if not key and not image_key:
+            self.model_status[provider].set(self._bundled_status())
+            return
+        if automatic and self.model_loaded.get(provider) == signature:
+            return
+        pending = self.model_requests.get(provider)
+        if pending and pending[1] == signature:
+            return
+        try:
+            validate_base_url(base)
+        except ProviderError as exc:
+            self.model_status[provider].set(str(exc))
+            return
+        request_id = object()
+        self.model_requests[provider] = (request_id, signature)
+        self.model_status[provider].set("正在刷新账号模型列表，内置选项仍可选择…")
+
+        def worker():
+            results, errors = {}, []
+            catalogs = {}
+            for kind in self.model_widgets[provider]:
+                credential = (image_key or key) if kind == "image" else key
+                if not credential:
+                    continue
+                if credential not in catalogs:
+                    try:
+                        catalogs[credential] = list_models(base, credential)
+                    except Exception as exc:
+                        catalogs[credential] = None
+                        errors.append(str(exc))
+                if catalogs[credential] is not None:
+                    catalog = catalogs[credential]
+                    results[kind] = (model_choices(catalog, kind), sorted({item["id"].strip() for item in catalog}))
+            self.events.put(("models", provider, request_id, signature, results, errors))
+        threading.Thread(target=worker, daemon=True, name="ai-model-list").start()
+
+    def _apply_models(self, provider, request_id, signature, results, errors):
+        if self.model_requests.get(provider) != (request_id, signature):
+            return
+        self.model_requests.pop(provider, None)
+        if self._model_signature(provider) != signature:
+            return
+        if not errors:
+            self.model_loaded[provider] = signature
+        for kind, (choices, all_models) in results.items():
+            widget = self.model_widgets[provider][kind]
+            current = widget.get().strip()
+            widget.configure(values=model_catalog.merge_choices(provider, kind, choices, current))
+            self.custom_model_widgets[provider][kind].configure(
+                values=list(dict.fromkeys(([current] if current else []) + all_models + model_catalog.all_choices(provider))))
+            if not current and len(choices) == 1:
+                widget.set(choices[0])
+        missing = [dict(text="文字", image="海报", vision="视觉")[kind]
+                   for kind, (choices, _all_models) in results.items() if not choices]
+        if errors:
+            message = "账号列表刷新失败，已保留内置模型和原有选择。" + errors[0]
+        elif missing:
+            message = "账号列表未识别到" + "、".join(missing) + "模型，已保留内置选项。调用权限以账号为准。"
+        else:
+            message = "账号模型列表已更新，并保留内置选项。调用权限可通过测试确认。"
+        self.model_status[provider].set(message)
+
+    def values(self):
+        result = copy.deepcopy(self.data)
+        result["schema_version"] = 2
+        for kind, var in self.selections.items():
+            result[f"{kind}_provider"] = next(key for key, label in CHOICES.items() if label == var.get())
+        try:
+            result["vision_concurrency"] = 3
+            for provider, fields in self.profiles.items():
+                profile = result["providers"][provider]
+                for key, var in fields.items():
+                    value = var.get()
+                    if key in ("timeout", "image_timeout", "vision_timeout", "download_timeout"):
+                        value = int(value)
+                        if not 5 <= value <= 600:
+                            raise ValueError()
+                    elif key == "attempts":
+                        value = int(value)
+                        if not 1 <= value <= 5:
+                            raise ValueError()
+                    elif isinstance(value, str):
+                        value = value.strip()
+                    profile[key] = value
+                validate_base_url(profile["base_url"])
+        except (ValueError, tk.TclError) as exc:
+            raise ProviderError("模型配置格式有误，请检查高级设置") from exc
+        for key in ("api_key", "model", "provider", "image_api_key", "image_model"):
+            result.pop(key, None)
+        return result
+
+    def save(self):
+        try:
+            data = self.values()
+            for kind in ("text", "image", "vision"):
+                _provider, profile = routing._profile(data, kind)
+                key = (profile.get("image_api_key", "") or profile.get("api_key", "")) if kind == "image" else profile.get("api_key", "")
+                model = profile.get({"text": "model", "image": "image_model", "vision": "vision_model"}[kind], "")
+                if key and not model:
+                    label = {"text": "文字", "image": "海报", "vision": "分镜视觉"}[kind]
+                    raise ProviderError(f"请先在 {PROVIDERS[_provider]} 页面选择{label}模型")
+            config.save(data)
+        except (ProviderError, OSError) as exc:
+            self.status.set(str(exc))
+            return
+        self.saved = True
+        self.winfo_toplevel().destroy()
+
+    def test(self, provider, kind):
+        try:
+            data = self.values()
+            data[f"{kind}_provider"] = provider
+            profile = data["providers"][provider]
+            key = (profile.get("image_api_key") or profile["api_key"]) if kind == "image" else profile["api_key"]
+            if not key:
+                raise ProviderError("请先填写该服务的个人 API Key")
+            image = None
+            if kind == "vision":
+                image = filedialog.askopenfilename(parent=self, title="选择测试图片", filetypes=[("图片", "*.png *.jpg *.jpeg *.webp")])
+                if not image:
+                    return
+        except ProviderError as exc:
+            self.status.set(str(exc))
+            return
+        self.status.set(f"正在测试 {PROVIDERS[provider]}…")
+
+        def worker():
+            try:
+                if kind == "image":
+                    from PIL import Image
+                    import io
+                    payload = routing.image_client(data).generate("一只陶瓷茶杯，简洁白色背景")
+                    with Image.open(io.BytesIO(payload)) as result:
+                        result.verify()
+                elif kind == "vision":
+                    routing.vision_client(data).describe("简洁描述图片。", "用一句话描述主要内容", [Path(image)])
+                else:
+                    routing.chat_client(data).complete("你是接口连通性测试助手。", "请回复连接成功")
+                self.events.put("测试成功")
+            except Exception as exc:
+                self.events.put(str(exc))
+        threading.Thread(target=worker, daemon=True, name="ai-config-test").start()
+
+    def _poll(self):
+        try:
+            while True:
+                event = self.events.get_nowait()
+                if isinstance(event, tuple) and event[0] == "models":
+                    self._apply_models(*event[1:])
+                else:
+                    self.status.set(event)
+        except queue.Empty:
+            pass
+        self.after(100, self._poll)
 
 
 def run_config_dialog(parent=None):
-    data = config.load()
-    result = {'saved': False}
     win = tk.Toplevel(parent) if parent else tk.Tk()
-    win.title('AI 接口配置')
-    win.resizable(False, False)
+    win.title("AI 服务配置")
+    win.geometry("930x790")
+    win.minsize(860, 740)
+    if parent is None:
+        theme.apply(win)
+    else:
+        win.configure(bg=theme.BG)
+    dialog = AIConfigDialog(win, config.load())
     win.grab_set()
-    frame = ttk.Frame(win, padding=20)
-    frame.grid()
-    provider = data.get('provider', 'deepseek')
-    if provider not in PROVIDERS:
-        provider = 'deepseek'
-    model_var = tk.StringVar(value=data.get('model', DEFAULT_MODELS[provider]))
-    key_var = tk.StringVar(value=data.get('api_key', ''))
-    old_image_key, old_image_model = image_settings(data)
-    image_key_var = tk.StringVar(value=old_image_key)
-    image_model_var = tk.StringVar(value=old_image_model)
-    ttk.Label(frame, text='个人 Key 优先；留空使用后台内置模型。文字和图片分别设置。').grid(row=0, column=0, columnspan=2, sticky='w', pady=(0, 12))
-    ttk.Label(frame, text='文字服务商').grid(row=1, column=0, sticky='w')
-    combo = ttk.Combobox(frame, state='readonly', values=list(PROVIDERS.values()), width=36)
-    combo.set(PROVIDERS[provider]); combo.grid(row=1, column=1)
-    for row, label, var, secret in [(2, '文字模型 ID', model_var, False), (3, '个人文字 API Key', key_var, True), (6, '图片模型 ID', image_model_var, False), (7, '个人图片 API Key', image_key_var, True)]:
-        ttk.Label(frame, text=label).grid(row=row, column=0, sticky='w', pady=6)
-        ttk.Entry(frame, textvariable=var, width=40, show='*' if secret else '').grid(row=row, column=1, pady=6)
-    ttk.Separator(frame).grid(row=4, column=0, columnspan=2, sticky='ew', pady=12)
-    ttk.Label(frame, text='图片服务商').grid(row=5, column=0, sticky='w')
-    ttk.Label(frame, text='火山引擎 Ark').grid(row=5, column=1, sticky='w')
-    ttk.Label(frame, text='个人 Key 仅发送到对应服务商；个人调用失败不会自动改用内置额度。', wraplength=470).grid(row=8, column=0, columnspan=2, sticky='w', pady=8)
-    status = tk.StringVar()
-    ttk.Label(frame, textvariable=status, foreground='red').grid(row=9, column=0, columnspan=2)
-
-    def save():
-        selected = next(k for k, v in PROVIDERS.items() if v == combo.get())
-        if key_var.get().strip() and not model_var.get().strip():
-            status.set('填写个人文字 Key 时，需要填写文字模型 ID'); return
-        if image_key_var.get().strip() and not image_model_var.get().strip():
-            status.set('填写个人图片 Key 时，需要填写图片模型 ID'); return
-        try:
-            config.save(dict(provider=selected, model=model_var.get().strip(), api_key=key_var.get().strip(),
-                             image_provider='volcengine', image_model=image_model_var.get().strip(), image_api_key=image_key_var.get().strip()))
-        except OSError:
-            status.set('保存失败，请检查用户配置目录权限'); return
-        result['saved'] = True
-        win.destroy()
-    ttk.Button(frame, text='保存', command=save).grid(row=10, column=0, columnspan=2, pady=8)
     win.mainloop() if parent is None else win.wait_window()
-    return result['saved']
+    return dialog.saved

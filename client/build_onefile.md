@@ -25,3 +25,23 @@ build_windows.bat
 - 单文件 EXE 体积较大（包含 OCR/语音识别依赖、FFmpeg 和 Node.js，最终大小取决于 PyInstaller 压缩结果），启动时会先解压运行资源。
 
 脚本使用 `--windowed` 隐藏控制台，并收集 RapidOCR、ONNX Runtime、faster-whisper、FableCut 编辑器资源及应用子模块。Windows 包另外包含约 87 MB 的 Node.js 24.14.1 运行时，因此 EXE 体积会相应增加；用户不需要单独安装 Node.js。FableCut 工程和导出文件写入 `%LOCALAPPDATA%\视频助手\FableCut`，不会写入 PyInstaller 临时解包目录。
+
+### 将云端 EXE 同步到本地 dist
+
+GitHub Actions 构建完成后，在客户端目录运行以下命令。脚本等待指定的运行成功，下载当前源码版本对应的 Windows x64 产物，再更新 `dist` 中的版本文件和 `视频助手.exe`。此方式需要本机已有登录该仓库的 GitHub CLI。
+
+```bash
+python3 tools/sync_windows_artifact.py --run <运行编号>
+```
+
+使用浏览器下载 Actions 产物 ZIP 时，也可直接同步，并用产物页显示的 SHA-256 校验下载文件。
+
+```bash
+python3 tools/sync_windows_artifact.py --archive <ZIP路径> --sha256 <SHA-256>
+```
+
+### 更新内置模型目录
+
+发布前可运行 `python3 tools/update_model_catalog.py`，从无需 Key 的 `https://models.dev/api.json` 获取模型元数据，并合并脚本中由官方文档核对的补充项。目录仅保留本应用所需的文字、视觉和生图模型，不包含 Key、用户配置或聚合平台路由 ID。官方新增生图模型未进入公共目录时，需更新脚本中的 `OFFICIAL_SUPPLEMENTS`。
+
+生成的 `app/ai_storyboard/model_catalog_data.py` 记录更新日期、来源及下载内容 SHA-256，是直接导入的 Python 模块，会由 Mac 与 Windows 的现有构建脚本一起收集。客户端离线即可显示列表，填写个人 Key 后的账号列表刷新会保留内置选项和已有选择。预置列表不代表账号已开通调用权限。

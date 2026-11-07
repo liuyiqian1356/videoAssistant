@@ -47,3 +47,10 @@ their own license terms; refer to that included notice for the full list.
 The macOS build bundles the official Node.js 24.14.1 standalone runtime
 from https://nodejs.org/dist/v24.14.1/. Its complete license and dependency
 notices are included at fablecut-node/LICENSE-mac in the packaged app.
+
+Ma Shan Zheng poster typeface
+----------------------------
+Copyright 2018 The Ma Shan Zheng Project Authors.
+Upstream: https://github.com/googlefonts/mashanzheng
+Distributed under the SIL Open Font License, Version 1.1. The font and
+complete license are included at app/assets/fonts in the packaged app.

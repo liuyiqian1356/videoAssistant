@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image
 
 from .fablecut_service import _node_environment, _node_executable
+from .process_utils import hidden_process_options
 
 
 _CAPTURE = r"""
@@ -108,7 +109,6 @@ def capture_png(url, target, should_stop, *, ready, prepare="", full_page=False)
     if should_stop():
         return False
     browser, node = _browser(), _node_executable()
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     with tempfile.TemporaryDirectory(prefix="video-capture-", ignore_cleanup_errors=True) as folder:
         profile = Path(folder) / "browser"
         port_file = profile / "DevToolsActivePort"
@@ -119,14 +119,14 @@ def capture_png(url, target, should_stop, *, ready, prepare="", full_page=False)
                  "--no-default-browser-check", "--remote-debugging-port=0",
                  f"--user-data-dir={profile}", "about:blank"],
                 env=_node_environment(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                creationflags=flags,
+                **hidden_process_options(),
             )
             worker = None
             try:
                 worker = subprocess.Popen(
                     [node, "-e", _CAPTURE, "--", str(port_file), url, prepare, ready,
                      str(image_path), str(int(full_page))],
-                    env=_node_environment(), stdout=log, stderr=log, creationflags=flags,
+                    env=_node_environment(), stdout=log, stderr=log, **hidden_process_options(),
                 )
                 deadline = time.monotonic() + 65
                 while worker.poll() is None:

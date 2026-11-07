@@ -17,6 +17,7 @@ from .. import works
 from ..dedup.processor import VIDEO_MODES
 from ..dedup import settings_store
 from . import theme
+from .log_style import configure_log, log_tags
 from .video_settings_dialog import edit_video_settings
 
 ALL_WORKS = "全部作品"
@@ -111,7 +112,7 @@ class WorkPanel(ttk.Frame):
                 justify="left",
             ).grid(row=5, column=0, columnspan=3, sticky="w", pady=(12, 0))
         else:
-            ttk.Label(card, text="作品标题", style="Card.TLabel").grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 3))
+            ttk.Label(card, text="原作品名称", style="Card.TLabel").grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 3))
             ttk.Entry(card, textvariable=self.title_var).grid(row=6, column=0, columnspan=3, sticky="ew")
         return card
 
@@ -202,7 +203,7 @@ class WorkPanel(ttk.Frame):
             widget.grid() if mode == works.MODE_WITH_TRANSCRIPT else widget.grid_remove()
         self.video_settings_btn.grid() if video_mode else self.video_settings_btn.grid_remove()
         if video_mode:
-            self.mode_hint_var.set("成片保存到作品目录；切片按 10 秒分段，剪辑器截图保存到“工程图输出”。")
+            self.mode_hint_var.set("输出前由文字模型根据内容生成新剧名与简介；切片按 10 秒分段，截图保存到“工程图输出”。")
         elif mode == works.MODE_DUPLICATE_SCAN:
             self.mode_hint_var.set("报告区分文件完全相同与画面相似；画面相似不代表文件完全相同，源文件保留。")
         else:
@@ -264,6 +265,7 @@ class WorkPanel(ttk.Frame):
             box, height=10, wrap="word", state="disabled", bg="#fafbfd", fg=theme.TEXT, relief="flat",
             font=(theme.FONT_FAMILY, 9), padx=8, pady=6, highlightthickness=1, highlightbackground=theme.BORDER,
         )
+        configure_log(text)
         bar = ttk.Scrollbar(box, command=text.yview)
         text.configure(yscrollcommand=bar.set)
         text.grid(row=0, column=0, sticky="nsew")
@@ -440,7 +442,7 @@ class WorkPanel(ttk.Frame):
         t, work, _ch, msg = entry
         prefix = f"[{t}] " + (f"{work}：" if self.filter_var.get() == ALL_WORKS and self.batch else "")
         widget.configure(state="normal")
-        widget.insert("end", prefix + msg + "\n")
+        widget.insert("end", prefix + msg + "\n", log_tags(msg))
         widget.see("end")
         widget.configure(state="disabled")
 

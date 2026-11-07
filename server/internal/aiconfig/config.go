@@ -17,8 +17,9 @@ type Model struct {
 	APIKey   string `json:"api_key,omitempty"`
 }
 type Config struct {
-	Text  Model `json:"text"`
-	Image Model `json:"image"`
+	Text   Model `json:"text"`
+	Image  Model `json:"image"`
+	Vision Model `json:"vision"`
 }
 
 func Path(db string) string { return filepath.Join(filepath.Dir(db), "ai-models.json") }
@@ -26,16 +27,25 @@ func Load(path string) (Config, error) {
 	var c Config
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return Config{Text: Model{Provider: "deepseek"}, Image: Model{Provider: "volcengine"}}, nil
+		return Config{Text: Model{Provider: "deepseek"}, Image: Model{Provider: "volcengine"}, Vision: Model{Provider: "volcengine"}}, nil
 	}
 	if err != nil {
 		return c, err
 	}
 	err = json.Unmarshal(b, &c)
+	if c.Vision.Provider == "" {
+		c.Vision.Provider = "volcengine"
+	}
 	return c, err
 }
 func Validate(c Config) error {
-	for i, m := range []Model{c.Text, c.Image} {
+	for i, m := range []Model{c.Text, c.Image, c.Vision} {
+		if i == 2 && !m.Enabled && m.Provider == "" {
+			continue
+		}
+		if i == 2 && m.Provider != "volcengine" {
+			return errors.New("内置视觉模型目前支持火山方舟")
+		}
 		if m.Provider != "deepseek" && m.Provider != "volcengine" {
 			return errors.New("请选择支持的服务商")
 		}

@@ -12,6 +12,7 @@ from pathlib import Path
 from .browser_capture import capture_png
 from .fablecut_service import FableCutService
 from .media_tools import executable
+from .process_utils import hidden_process_options
 from .dedup.processor import probe
 
 
@@ -20,11 +21,10 @@ def capture_episode(pieces: list[Path], target: Path, title: str, should_stop) -
         return False
     if not pieces:
         raise ValueError("没有可导入的切片素材")
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     result = subprocess.run(
         [executable("ffprobe"), "-v", "error", "-select_streams", "v:0",
          "-show_entries", "stream=avg_frame_rate", "-of", "json", str(pieces[0])],
-        check=True, capture_output=True, timeout=20, creationflags=flags,
+        check=True, capture_output=True, timeout=20, **hidden_process_options(),
     )
     rate = json.loads(result.stdout)["streams"][0].get("avg_frame_rate", "0/1")
     fps = float(Fraction(rate)) if rate not in ("0/0", "0/1") else 30

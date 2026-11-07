@@ -11,6 +11,7 @@ from ..dedup.processor import ProcessingCancelled
 from ..source_catalog import VIDEO_EXTS
 from ..video_slicer import slice_video
 from . import theme
+from .log_style import configure_log, log_tags
 
 
 class FixedSlicePanel(ttk.Frame):
@@ -59,6 +60,7 @@ class FixedSlicePanel(ttk.Frame):
         ttk.Label(bar, textvariable=self.status_var, style="Muted.TLabel").pack(side="left", padx=8)
         self.log = tk.Text(card, height=7, state="disabled", wrap="word", bg="#fafbfd",
                            fg=theme.TEXT, relief="flat")
+        configure_log(self.log)
         self.log.pack(fill="both", expand=True)
 
     def _add(self, paths):
@@ -100,7 +102,7 @@ class FixedSlicePanel(ttk.Frame):
 
     def _log(self, message: str):
         self.log.configure(state="normal")
-        self.log.insert("end", message + "\n")
+        self.log.insert("end", message + "\n", log_tags(message))
         self.log.see("end")
         self.log.configure(state="disabled")
 

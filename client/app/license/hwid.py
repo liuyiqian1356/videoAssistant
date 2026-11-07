@@ -7,6 +7,8 @@ import re
 import subprocess
 import uuid
 
+from ..process_utils import hidden_process_options
+
 # Any fixed string works; it just needs to stay constant across releases
 # so the same machine keeps producing the same id. Change it and every
 # existing activation effectively re-binds to a "new" machine, so don't.
@@ -33,7 +35,8 @@ def _read_windows_machine_guid():
 
 def _command_output(*args):
     try:
-        return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=3)
+        return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=3,
+                                       **hidden_process_options())
     except (OSError, subprocess.SubprocessError):
         return ""
 

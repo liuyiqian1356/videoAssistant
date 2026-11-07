@@ -54,6 +54,23 @@ def apply(root):
     s.map("TCombobox", fieldbackground=[("readonly", FIELD)])
     s.configure("TSpinbox", fieldbackground=FIELD, bordercolor=BORDER, padding=4)
 
+    selection_bg = "#dce6fa"
+    for control in ("TEntry", "TCombobox", "TSpinbox"):
+        s.configure(control, foreground=TEXT, selectforeground=TEXT,
+                    selectbackground=selection_bg, insertcolor=TEXT)
+        s.map(
+            control,
+            foreground=[("disabled", MUTED), ("!disabled", TEXT)],
+            fieldbackground=[("disabled", BG), ("!disabled", FIELD)],
+            selectforeground=[("disabled", MUTED), ("!disabled", TEXT)],
+            selectbackground=[("disabled", FIELD), ("!disabled", selection_bg)],
+        )
+    for option, value in (
+        ("background", CARD), ("foreground", TEXT),
+        ("selectBackground", selection_bg), ("selectForeground", TEXT),
+    ):
+        root.option_add(f"*TCombobox*Listbox.{option}", value)
+
     s.configure("TButton", background=CARD, bordercolor=BORDER, padding=(12, 6))
     s.map("TButton", background=[("active", FIELD), ("disabled", BG)])
     s.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT, padding=(18, 7))

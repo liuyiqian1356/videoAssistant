@@ -25,7 +25,7 @@ class RoutingTests(unittest.TestCase):
         with patch.object(routing, 'server_models', return_value={'text': {'enabled': True}, 'image': {'enabled': True}}):
             self.assertIsInstance(routing.chat_client({}), routing.ServerChatClient)
             self.assertIsInstance(routing.image_client({'provider': 'deepseek', 'api_key': 'text'}), routing.ServerImageClient)
-            self.assertIsInstance(routing.image_client({'provider':'volcengine','api_key':'text','image_api_key':''}),routing.ServerImageClient)
+            self.assertIsInstance(routing.image_client({'provider':'volcengine','api_key':'','image_api_key':''}),routing.ServerImageClient)
         with patch.object(routing, 'server_models', return_value={'text': {'enabled': False}}):
             with self.assertRaises(ProviderError): routing.chat_client({})
 

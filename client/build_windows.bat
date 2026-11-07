@@ -38,6 +38,7 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed --name "%APP_NAME
   --collect-all faster_whisper ^
   --collect-submodules app ^
   --collect-data app.jianying ^
+  --add-data "app\assets\fonts;app/assets/fonts" ^
   --add-data "server_url.txt:." ^
   launcher.py
 set "BUILD_EXIT=%ERRORLEVEL%"

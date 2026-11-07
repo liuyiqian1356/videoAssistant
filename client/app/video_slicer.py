@@ -7,10 +7,12 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+
 from typing import Callable
 
 from .dedup.processor import ProcessingCancelled, probe
 from .media_tools import executable
+from .process_utils import hidden_process_options
 
 
 DEFAULT_SLICE_SECONDS = 10
@@ -62,7 +64,8 @@ def slice_video(source: Path, output_root: Path, seconds: float,
                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(staged)]
         try:
             with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errors:
-                process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
+                process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors,
+                                           **hidden_process_options())
                 while process.poll() is None:
                     if should_stop():
                         process.terminate()

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..media_tools import executable
+from ..process_utils import hidden_process_options
 
 NORMAL = "普通转码"
 SMART = "智能去重"
@@ -73,7 +74,7 @@ def probe(path: Path) -> dict:
     result = subprocess.run(
         [executable("ffprobe"), "-v", "error", "-show_entries",
          "format=duration:stream=codec_type,width,height", "-of", "json", str(path)],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, check=True, **hidden_process_options(),
     )
     data = json.loads(result.stdout)
     videos = [s for s in data.get("streams", []) if s.get("codec_type") == "video"]
@@ -158,7 +159,8 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
     progress_offset = last_percent = 0
     try:
         with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errors:
-            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors)
+            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors,
+                                       **hidden_process_options())
             while process.poll() is None:
                 if should_stop():
                     process.terminate()

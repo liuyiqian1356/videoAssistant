@@ -11,9 +11,9 @@ import (
 var aiPage = template.Must(template.ParseFS(assets, "ai.tmpl", "layout.tmpl"))
 
 type aiView struct {
-	CSRF, Error, Notice     string
-	Text, Image             aiconfig.Model
-	TextHasKey, ImageHasKey bool
+	CSRF, Error, Notice                   string
+	Text, Image, Vision                   aiconfig.Model
+	TextHasKey, ImageHasKey, VisionHasKey bool
 }
 
 func (a *app) ai(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +37,11 @@ func (a *app) ai(w http.ResponseWriter, r *http.Request) {
 			prefix string
 			old    aiconfig.Model
 			target *aiconfig.Model
-		}{{"text", c.Text, &next.Text}, {"image", c.Image, &next.Image}} {
+		}{{"text", c.Text, &next.Text}, {"image", c.Image, &next.Image}, {"vision", c.Vision, &next.Vision}} {
+			if item.prefix == "vision" && r.PostForm.Get("vision_provider") == "" {
+				*item.target = item.old
+				continue
+			}
 			m := item.target
 			p := item.prefix
 			m.Provider = r.PostForm.Get(p + "_provider")
@@ -63,6 +67,9 @@ func (a *app) ai(w http.ResponseWriter, r *http.Request) {
 	}
 	v.TextHasKey = c.Text.APIKey != ""
 	v.ImageHasKey = c.Image.APIKey != ""
+	v.VisionHasKey = c.Vision.APIKey != ""
+	c.Vision.APIKey = ""
+	v.Vision = c.Vision
 	c.Text.APIKey = ""
 	c.Image.APIKey = ""
 	v.Text = c.Text

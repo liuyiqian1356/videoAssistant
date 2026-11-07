@@ -115,3 +115,52 @@ func TestAIProxyUsesServerModelsAndHidesErrors(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+
+func TestVisionProxyIncludesFramesAndKeepsKeysOnServer(t *testing.T) {
+	s, token, machine := aiFixture(t)
+	cfg, err := aiconfig.Load(s.AIConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Vision = aiconfig.Model{Enabled: true, Provider: "volcengine", Model: "test-vision", APIKey: "vision-secret"}
+	if err := aiconfig.Save(s.AIConfigPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	old := aiHTTP
+	defer func() { aiHTTP = old }()
+	called := false
+	aiHTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		called = true
+		var body struct {
+			Model    string `json:"model"`
+			Messages []struct {
+				Content any `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		content, ok := body.Messages[1].Content.([]any)
+		if !ok || len(content) != 2 || body.Model != "test-vision" || r.Header.Get("Authorization") != "Bearer vision-secret" {
+			t.Fatal("missing vision frames or wrong upstream")
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"角色与场景描述"}}]}`))}, nil
+	})}
+	images := []string{"data:image/jpeg;base64,aW1hZ2U="}
+	for _, input := range []struct {
+		images []string
+		want   int
+	}{
+		{nil, 400}, {[]string{"https://example.com/frame.jpg"}, 400}, {images, 200},
+	} {
+		raw, _ := json.Marshal(aiRequest{Token: token, MachineID: machine, Kind: "vision", Prompt: "分析画面", Images: input.images})
+		w := httptest.NewRecorder()
+		s.AIGenerate(w, httptest.NewRequest("POST", "/api/ai/generate", strings.NewReader(string(raw))))
+		if w.Code != input.want || strings.Contains(w.Body.String(), "vision-secret") {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+	}
+	if !called {
+		t.Fatal("vision request not sent")
+	}
+}

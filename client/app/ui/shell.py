@@ -36,13 +36,14 @@ class AIConfigPage(ttk.Frame):
 
     def refresh(self):
         cfg = ai_config.load()
-        if cfg.get("provider") and cfg.get("model") and cfg.get("api_key"):
-            self.status_var.set(f"当前：{PROVIDERS.get(cfg['provider'], cfg['provider'])} / {cfg['model']}（使用个人文字 Key）")
-        else:
-            self.status_var.set("当前：文字使用后台内置模型")
-        from ..ai_storyboard.routing import image_settings
-        key, _model = image_settings(cfg)
-        self.status_var.set(self.status_var.get() + ("；图片使用个人 Key" if key else "；图片使用后台内置模型"))
+        settings = ai_config.settings(cfg)
+        labels = []
+        from ..ai_storyboard.routing import _profile, image_settings
+        for kind, label in (("text", "文字"), ("image", "海报"), ("vision", "分镜视觉")):
+            provider, profile = _profile(settings, kind)
+            key = image_settings(settings)[0] if kind == "image" else profile.get("api_key", "")
+            labels.append(f"{label}：{PROVIDERS.get(provider, provider)}（个人）" if key else f"{label}：后台内置")
+        self.status_var.set("；".join(labels))
 
     def configure_ai(self):
         run_config_dialog(self)

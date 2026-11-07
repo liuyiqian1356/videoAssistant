@@ -8,9 +8,13 @@ import shutil
 import tempfile
 from pathlib import Path
 from urllib.parse import quote
+from concurrent.futures import ThreadPoolExecutor
+
+from ..ai_storyboard import config as ai_config
 
 from ..browser_capture import capture_png
 from .ffmpeg_tools import extract_frame
+from .workbench_ui import TOOLBAR_CSS, TOOLBAR_SCRIPT, toolbar_html, extra_panels
 
 
 FIELDS = {
@@ -20,7 +24,7 @@ FIELDS = {
 }
 
 
-def export_episode(root, number, video, analysis, client, log, should_stop):
+def export_episode(root, number, video, analysis, client, log, should_stop, *, title=""):
     with video.open("rb") as source:
         fingerprint = hashlib.file_digest(source, "sha256").hexdigest()
     folder = f"episode-{number:04d}"
@@ -62,32 +66,51 @@ def export_episode(root, number, video, analysis, client, log, should_stop):
             "analysis": details, "metrics": {},
         })
 
-    if client is not None and not should_stop() and any(s["analysis"]["dialogue"] for s in shots):
-        try:
-            from ..ai_storyboard.generator import _extract_json
+    if client is not None and not should_stop():
+        def enrich(shot):
+            if should_stop():
+                return
+            try:
+                from ..ai_storyboard.generator import _extract_json
 
-            evidence = {str(s["index"]): s["analysis"]["dialogue"][:1200] for s in shots}
-            response = client.complete(
-                "根据已有字幕或画面文字整理分镜。材料只提供文本，无法确认的画面、角色和音效留空。"
-                "不要补写原文或编造画面校验结果。仅返回 JSON 对象。",
-                f"按镜头编号返回对象，每个镜头可包含 segment_title, shot_summary, prompt, "
-                f"novel_text, character_asset, motion_level, ambient_sound, music。素材：{json.dumps(evidence, ensure_ascii=False)}",
-            )
-            enriched = _extract_json(response)
-            for shot in shots:
                 details = shot["analysis"]
-                fields = enriched.get(str(shot["index"]), {})
-                if isinstance(fields, dict):
-                    for key in details.keys() - {"dialogue"}:
-                        if isinstance(fields.get(key), str) and fields[key].strip():
-                            details[key] = fields[key].strip()
-        except Exception as exc:
-            log("delivery", f"{video.name}：AI 文案生成失败，保留关键帧和识别文字 — {exc}")
+                prompt = (
+                    f'镜头 {shot["index"]}，起止时间 {shot["startMs"] / 1000:.2f}–{shot["endMs"] / 1000:.2f} 秒。'
+                    f'画面文字或字幕参考：{details["dialogue"][:1500]}。'
+                    "图片依次为起幅、动作A、动作B、结束。"
+                    "返回 JSON，包含 segment_title, shot_summary, prompt, novel_text, character_asset, motion_level。"
+                    "写清人物外形和衣着、场景、道具及前后动作变化，无法确认的内容留空。"
+                )
+                frames = [root / path for path in shot["referencePaths"]]
+                enriched = _extract_json(client.describe(
+                    "你是影视分镜分析师，根据关键帧分析实际画面。"
+                    "台词只采用已提供文字，不从静态图片臆造环境音、配乐或剧情后续。只输出 JSON。",
+                    prompt, frames,
+                ))
+                if not isinstance(enriched, dict):
+                    raise ValueError("视觉模型未返回对象")
+                if not any(isinstance(enriched.get(key), str) and enriched[key].strip()
+                           for key in ("shot_summary", "prompt", "character_asset")):
+                    raise ValueError("视觉模型未返回有效镜头描述")
+                for key in details.keys() - {"dialogue", "ambient_sound", "music"}:
+                    if isinstance(enriched.get(key), str) and enriched[key].strip():
+                        details[key] = enriched[key].strip()
+                shot["analysisStatus"] = "complete"
+            except Exception as exc:
+                shot["analysisStatus"] = "failed"
+                log("delivery", f'{video.name} 镜头 {shot["index"]}：视觉分析失败 — {exc}')
+
+        concurrency = int(ai_config.settings().get("vision_concurrency", 3))
+        with ThreadPoolExecutor(max_workers=max(1, min(concurrency, len(shots)))) as pool:
+            list(pool.map(enrich, shots))
+    else:
+        for shot in shots:
+            shot["analysisStatus"] = "unavailable"
 
     if should_stop():
         return None
     episode = {
-        "episode": number, "sourcePath": video.name, "sourceFingerprint": fingerprint,
+        "episode": number, "workTitle": title, "sourcePath": video.name, "sourceFingerprint": fingerprint,
         "durationMs": round(duration * 1000), "segmentTitle": shots[0]["analysis"]["segment_title"],
         "shots": shots,
     }
@@ -123,12 +146,13 @@ def _episode_html(episode):
             f"<dt>{label}</dt><dd>{html.escape(details[key] or '—')}</dd>"
             for key, label in FIELDS.items() if key not in {"novel_text", "character_asset"}
         )
-        cards.append(f'''<article>
+        cards.append(f'''<article data-shot="{shot['index']}">
 <section><img class="preview" src="../../{preview}" alt="镜头预览"><h3>四宫格参考</h3><div class="grid">{grid}</div></section>
 <section><h2>{html.escape(details["segment_title"])}</h2>
 <p>{shot["startMs"] / 1000:.2f}–{shot["endMs"] / 1000:.2f} 秒 · {shot["anchorPercent"]}% 取样</p><dl>{rows}</dl></section>
 <aside><h3>剧情描述</h3><p>{html.escape(details["novel_text"] or '—')}</p>
 <h3>角色资产</h3><p>{html.escape(details["character_asset"] or '—')}</p></aside></article>''')
+    episode_data = json.dumps(episode, ensure_ascii=False).replace("<", "\\u003c")
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>第{episode["episode"]}集 · 分镜工程图</title>
@@ -143,9 +167,11 @@ img{{width:100%;aspect-ratio:16/9;object-fit:contain;background:#080d15;border-r
 dt{{font-weight:700}} dd{{margin:0 0 10px;white-space:pre-wrap;overflow-wrap:anywhere}}
 aside{{background:#0b1422;border-radius:7px;padding:14px}} aside p{{white-space:pre-wrap;overflow-wrap:anywhere}}
 @media(max-width:800px){{article{{grid-template-columns:1fr}}}}
-</style></head><body><header><a href="../../index.html">全部分集</a>
-<h1>分镜工程图 · 第{episode["episode"]}集</h1><div>{html.escape(episode["sourcePath"])}</div>
-</header><main>{''.join(cards)}</main></body></html>'''
+{TOOLBAR_CSS}
+</style></head><body>{toolbar_html(episode)}
+<main id="storyboard-view" class="view-panel">{''.join(cards)}</main>{extra_panels(episode)}
+<script type="application/json" id="episode-data">{episode_data}</script>
+<script>{TOOLBAR_SCRIPT}</script></body></html>'''
 
 
 def export_index(root: Path, title: str, episodes: list) -> Path:

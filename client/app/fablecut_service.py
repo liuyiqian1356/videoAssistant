@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 from .media_tools import executable as media_executable
+from .process_utils import hidden_process_options
 
 
 def _resource_root() -> Path:
@@ -49,7 +50,8 @@ def _node_executable() -> str:
             continue
         try:
             result = subprocess.run([str(candidate), "--version"], capture_output=True,
-                                    text=True, timeout=3, check=True, env=_node_environment())
+                                    text=True, timeout=3, check=True, env=_node_environment(),
+                                    **hidden_process_options())
             if int(result.stdout.strip().lstrip("v").split(".")[0]) < 18:
                 raise ValueError("需要 Node.js 18 或更高版本")
             return str(candidate)
@@ -150,12 +152,11 @@ class FableCutService:
         env["PATH"] = os.pathsep.join(dict.fromkeys(path_entries + existing_path.split(os.pathsep)))
         log_path = runtime / "fablecut-server.log"
         self._log_handle = log_path.open("a", encoding="utf-8")
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
         try:
             process = subprocess.Popen(
                 [node, "server.js"], cwd=runtime, env=env,
                 stdin=subprocess.DEVNULL, stdout=self._log_handle,
-                stderr=subprocess.STDOUT, creationflags=flags,
+                stderr=subprocess.STDOUT, **hidden_process_options(),
             )
             self.process = process
         except OSError as exc:

@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 from ..media_tools import executable
+from ..process_utils import hidden_process_options
 
 
 class FFmpegNotFoundError(Exception):
@@ -22,6 +23,7 @@ def run_ffmpeg(args: list[str]) -> subprocess.CompletedProcess:
             check=True,
             capture_output=True,
             text=True,
+            **hidden_process_options(),
         )
     except FileNotFoundError as e:
         raise FFmpegNotFoundError("ffmpeg not found on PATH") from e
@@ -39,6 +41,7 @@ def probe_duration_seconds(path: Path) -> float:
             check=True,
             capture_output=True,
             text=True,
+            **hidden_process_options(),
         )
     except FileNotFoundError as e:
         raise FFmpegNotFoundError("ffprobe not found on PATH") from e

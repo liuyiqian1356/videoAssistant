@@ -12,10 +12,11 @@ from pathlib import Path
 from PIL import Image
 
 from ..browser_capture import capture_png
+from ..process_utils import hidden_process_options
 from .word_export import export_work_summary
 
 
-def export_cost_png(source, target, title, count, seconds, template, should_stop):
+def export_cost_png(source, target, title, count, seconds, template, should_stop, *, reuse_source=True):
     if should_stop():
         return None
     existing = sorted(target.glob("成本配置_*.png"))
@@ -24,7 +25,7 @@ def export_cost_png(source, target, title, count, seconds, template, should_stop
     supplied = sorted(source.glob("成本配置_*.png"))
     with tempfile.TemporaryDirectory(prefix="cost-report-", dir=target) as folder:
         temp = Path(folder)
-        if supplied and template is None:
+        if supplied and template is None and reuse_source:
             path = target / supplied[-1].name
             staged = temp / path.name
             with Image.open(supplied[-1]) as image:
@@ -67,6 +68,7 @@ def _render_template(folder, target, title, count, seconds, template):
     result = subprocess.run(
         [soffice, f"-env:UserInstallation={profile}", "--headless", "--convert-to", "pdf",
          "--outdir", str(folder), str(docx)], capture_output=True, timeout=60,
+        **hidden_process_options(),
     )
     pdf = folder / "report.pdf"
     if result.returncode or not pdf.is_file():

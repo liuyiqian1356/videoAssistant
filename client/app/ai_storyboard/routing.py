@@ -4,7 +4,7 @@ import json
 import urllib.error
 import urllib.request
 from . import config
-from .providers import ProviderError, make_chat_client, VolcengineImageClient
+from .providers import ProviderError, make_chat_client, VolcengineImageClient, OpenAIImageClient, image_data_url
 from ..license import config as license_config, hwid, store
 
 
@@ -50,33 +50,78 @@ class ServerImageClient:
             raise ProviderError('内置图片模型返回格式异常') from exc
 
 
+def _profile(cfg, kind):
+    settings = config.settings(cfg)
+    provider = settings.get(f"{kind}_provider", "volcengine" if kind != "text" else "deepseek")
+    if provider == "builtin":
+        return provider, {}
+    profile = settings["providers"].get(provider)
+    if profile is None or (kind != "text" and provider == "deepseek"):
+        raise ProviderError("所选服务商不支持该用途")
+    return provider, profile
+
+
 def chat_client(cfg=None):
-    cfg = config.load() if cfg is None else cfg
-    if cfg.get('api_key', '').strip():
-        if not cfg.get('provider') or not cfg.get('model', '').strip():
-            raise ProviderError('已填写个人文字 Key，请补全服务商和模型 ID')
-        return make_chat_client(cfg['provider'], cfg['api_key'].strip(), cfg['model'].strip())
-    model = server_models().get('text', {})
-    if not model.get('enabled'):
-        raise ProviderError('后台尚未启用内置文字模型，请配置个人 API Key 或联系管理员')
+    provider, profile = _profile(cfg, "text")
+    if profile.get("api_key", "").strip():
+        if not profile.get("model", "").strip():
+            raise ProviderError("已填写个人文字 Key，请先在模型配置中选择文字模型")
+        return _personal_chat(provider, profile, profile["model"], profile["timeout"])
+    model = server_models().get("text", {})
+    if not model.get("enabled"):
+        raise ProviderError("后台尚未启用内置文字模型，请配置个人 API Key 或联系管理员")
     return ServerChatClient()
 
 
+def _personal_chat(provider, profile, model, timeout):
+    return make_chat_client(
+        provider, profile["api_key"].strip(), model.strip(),
+        base_url=profile["base_url"].strip(), timeout=int(timeout),
+        protocol=profile["protocol"] if provider == "openai" else "chat",
+        attempts=int(profile["attempts"]),
+        disable_thinking=bool(profile["disable_thinking"]) and provider == "volcengine",
+    )
+
+
 def image_settings(cfg):
-    # Older versions shared the Ark text key with image generation.
-    if 'image_api_key' in cfg:
-        return cfg.get('image_api_key', '').strip(), cfg.get('image_model', '').strip()
-    return (cfg.get('api_key', '').strip() if cfg.get('provider') == 'volcengine' else ''), cfg.get('image_model', '').strip()
+    _provider, profile = _profile(cfg, "image")
+    return (profile.get("image_api_key", "").strip() or profile.get("api_key", "").strip()), profile.get("image_model", "").strip()
 
 
 def image_client(cfg=None):
-    cfg = config.load() if cfg is None else cfg
+    provider, profile = _profile(cfg, "image")
     key, model = image_settings(cfg)
     if key:
         if not model:
-            raise ProviderError('已填写个人图片 Key，请补全图片模型 ID')
-        return VolcengineImageClient(key, model)
-    model = server_models().get('image', {})
-    if not model.get('enabled'):
-        raise ProviderError('后台尚未启用内置图片模型，请配置个人图片 API Key 或联系管理员')
+            raise ProviderError("已填写个人图片 Key，请先在模型配置中选择海报模型")
+        options = dict(timeout=int(profile["image_timeout"]), base_url=profile["base_url"].strip(),
+                       attempts=int(profile["attempts"]), download_timeout=int(profile["download_timeout"]))
+        if provider == "openai":
+            return OpenAIImageClient(key, model, response_model=profile["poster_response_model"].strip(), **options)
+        return VolcengineImageClient(key, model, **options)
+    model = server_models().get("image", {})
+    if not model.get("enabled"):
+        raise ProviderError("后台尚未启用内置图片模型，请配置个人图片 API Key 或联系管理员")
     return ServerImageClient()
+
+
+class ServerVisionClient:
+    def describe(self, system, prompt, frames):
+        result = _relay("/api/ai/generate", kind="vision", system=system, prompt=prompt,
+                        images=[image_data_url(path) for path in frames])
+        text = result.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise ProviderError("内置视觉模型未返回内容")
+        return text
+
+
+def vision_client(cfg=None):
+    provider, profile = _profile(cfg, "vision")
+    if profile.get("api_key", "").strip():
+        model = profile.get("vision_model", "").strip()
+        if not model:
+            raise ProviderError("已填写个人 Key，请先在模型配置中选择分镜视觉模型")
+        return _personal_chat(provider, profile, model, profile["vision_timeout"])
+    if not server_models().get("vision", {}).get("enabled"):
+        raise ProviderError("后台尚未启用内置视觉模型，请配置火山方舟或 OpenAI 的视觉模型")
+    return ServerVisionClient()
