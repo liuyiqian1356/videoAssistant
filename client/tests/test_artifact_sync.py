@@ -9,6 +9,18 @@ from tools import sync_windows_artifact as sync
 
 
 class ArtifactSyncTests(unittest.TestCase):
+    def test_parallel_download_merges_ranges_in_file_order(self):
+        content = b'PK archive bytes in a known order'
+        def download(command, **kwargs):
+            value = command[-1].split('=', 1)[1]
+            start, end = map(int, value.split('-'))
+            kwargs['stdout'].write(content[start:end + 1])
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / 'archive.zip'
+            with patch.object(sync.subprocess, 'run', side_effect=download):
+                sync.download_parallel('gh', 'endpoint', archive, len(content), workers=4)
+            self.assertEqual(archive.read_bytes(), content)
+
     def test_latest_run_ignores_other_commits(self):
         runs = [{'databaseId': 99, 'headSha': 'other'}, {'databaseId': 10, 'headSha': 'release'},
                 {'databaseId': 11, 'headSha': 'release'}]

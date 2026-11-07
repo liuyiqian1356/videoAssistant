@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 
 CLIENT = Path(__file__).resolve().parents[1]
 REPOSITORY = "liuyiqian1356/videoAssistant"
@@ -41,6 +42,32 @@ def latest_run(gh, commit):
             return str(max(matches, key=lambda run: run["databaseId"])["databaseId"])
         time.sleep(5)
     raise ValueError("未找到本次提交的 Windows 构建，请确认发布提交已经推送并触发 Actions")
+
+
+def download_parallel(gh, endpoint, archive, size, workers=8):
+    """Use bounded byte ranges for large artifacts; verify the full digest later."""
+    block = (size + workers - 1) // workers
+    ranges = [(index, start, min(size - 1, start + block - 1))
+              for index, start in enumerate(range(0, size, block))]
+
+    def part(item):
+        index, start, end = item
+        path = archive.with_name(f"artifact-part-{index:02d}")
+        with path.open("wb") as target:
+            subprocess.run([gh, "api", endpoint, "-H", f"Range: bytes={start}-{end}"],
+                           stdout=target, stderr=subprocess.PIPE, check=True, timeout=600)
+        if path.stat().st_size != end - start + 1:
+            raise ValueError("下载服务器未正确返回分段内容")
+        print(f"Windows 产物分段下载完成 {index + 1}/{len(ranges)}", flush=True)
+        return path
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        parts = list(pool.map(part, ranges))
+    with archive.open("wb") as target:
+        for path in parts:
+            with path.open("rb") as source:
+                shutil.copyfileobj(source, target)
+            path.unlink()
 
 
 def download_run(gh, run_id, version, stage, expected_commit=None):
@@ -76,9 +103,16 @@ def download_run(gh, run_id, version, stage, expected_commit=None):
         except OSError:
             continue
     archive = stage / "windows-artifact.zip"
+    endpoint = f"repos/{REPOSITORY}/actions/artifacts/{artifact['id']}/zip"
+    size = artifact.get("size_in_bytes", 0)
+    if size >= 32 * 1024 * 1024:
+        try:
+            download_parallel(gh, endpoint, archive, size)
+            return archive, digest[7:]
+        except (OSError, ValueError, subprocess.SubprocessError):
+            print("分段下载未完成，自动改用单连接下载", flush=True)
     with archive.open("wb") as target:
-        subprocess.run([gh, "api", f"repos/{REPOSITORY}/actions/artifacts/{artifact['id']}/zip"],
-                       stdout=target, check=True)
+        subprocess.run([gh, "api", endpoint], stdout=target, check=True)
     return archive, digest[7:]
 
 
