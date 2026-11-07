@@ -37,6 +37,24 @@ class ArtifactSyncTests(unittest.TestCase):
                 sync.download_run('gh', '10', '1.0.14', Path('/tmp'), expected_commit='right')
             self.assertEqual(command.call_count, 1)
 
+    def test_cache_is_reused_only_when_remote_digest_matches(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            downloads = home / 'Downloads'
+            downloads.mkdir()
+            archive = downloads / 'videoAssistant-windows-x64-9.9.9.zip'
+            archive.write_bytes(b'complete cached artifact')
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            run = {'conclusion': 'success', 'head_sha': 'release', 'path': '.github/workflows/windows-x64.yml'}
+            pages = [{'artifacts': [{'id': 1, 'name': 'videoAssistant-windows-x64-9.9.9',
+                                     'expired': False, 'digest': 'sha256:' + digest}]}]
+            with patch.object(sync, 'gh_json', side_effect=[run, pages]), \
+                    patch.object(sync.subprocess, 'run') as command, patch.object(Path, 'home', return_value=home):
+                result, actual_digest = sync.download_run('gh', '10', '9.9.9', home, expected_commit='release')
+            self.assertEqual(result, archive)
+            self.assertEqual(actual_digest, digest)
+            self.assertEqual(command.call_count, 1)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -61,6 +61,20 @@ def download_run(gh, run_id, version, stage, expected_commit=None):
     digest = artifact.get("digest", "")
     if not digest.startswith("sha256:") or len(digest) != 71:
         raise ValueError("GitHub 未提供有效的产物 SHA-256，不覆盖现有 EXE")
+    # An identical already-downloaded archive avoids transferring hundreds of
+    # megabytes again. Cache identity is the authenticated API's digest, not its name.
+    downloads = Path.home() / "Downloads"
+    cached_archives = [CLIENT / "dist" / f"videoAssistant-windows-x64-{version}.zip",
+                       *downloads.glob(f"videoAssistant-windows-x64-{version}*.zip")]
+    for cached in cached_archives:
+        try:
+            with cached.open("rb") as stream:
+                cached_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if cached_digest == digest[7:]:
+                print("复用 SHA-256 与 GitHub 一致的产物缓存", flush=True)
+                return cached, digest[7:]
+        except OSError:
+            continue
     archive = stage / "windows-artifact.zip"
     with archive.open("wb") as target:
         subprocess.run([gh, "api", f"repos/{REPOSITORY}/actions/artifacts/{artifact['id']}/zip"],
