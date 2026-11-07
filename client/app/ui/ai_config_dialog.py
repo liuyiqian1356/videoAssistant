@@ -28,7 +28,7 @@ class AIConfigDialog(ttk.Frame):
         for name, background, foreground in (
             ("AIConfig.TButton", theme.FIELD, theme.TEXT),
             ("AIConfigSave.TButton", theme.ACCENT, "#ffffff"),
-            ("AIConfigNav.TButton", theme.SIDEBAR, "#ffffff"),
+            ("AIConfigNav.TButton", theme.BG, theme.TEXT),
         ):
             style.configure(name, background=background, foreground=foreground,
                             borderwidth=0, relief="flat", padding=(12, 8), font=theme.FONT)
@@ -39,6 +39,7 @@ class AIConfigDialog(ttk.Frame):
                   ("active", "#e3e9f5"), ("focus", "#e3e9f5")])
         style.map("AIConfigSave.TButton", background=[("pressed", theme.ACCENT_HOVER),
                   ("active", theme.ACCENT_HOVER), ("focus", theme.ACCENT_HOVER)])
+        style.map("AIConfigSave.TButton", foreground=[("disabled", theme.MUTED), ("!disabled", "#ffffff")])
         self.data = config.settings(data)
         self.saved = False
         self.events = queue.Queue()
@@ -64,7 +65,7 @@ class AIConfigDialog(ttk.Frame):
         self.rowconfigure(1, weight=1)
         ttk.Label(self, text="AI 服务配置", style="Title.TLabel").grid(
             row=0, column=0, columnspan=2, sticky="w", pady=(0, 14))
-        sidebar = tk.Frame(self, bg=theme.SIDEBAR, width=172)
+        sidebar = tk.Frame(self, bg=theme.BG, width=172)
         sidebar.grid(row=1, column=0, sticky="ns")
         sidebar.grid_propagate(False)
         container = ttk.Frame(self)
@@ -94,18 +95,15 @@ class AIConfigDialog(ttk.Frame):
             self.pages[provider] = self._provider_page(content, provider)
         style = ttk.Style(self)
         style.configure(
-            "AIConfigNav.TButton", background=theme.SIDEBAR, foreground="#ffffff",
-            bordercolor=theme.SIDEBAR, lightcolor=theme.SIDEBAR, darkcolor=theme.SIDEBAR,
+            "AIConfigNav.TButton", background=theme.BG, foreground="#475569",
+            bordercolor=theme.BG, lightcolor=theme.BG, darkcolor=theme.BG,
             relief="flat", borderwidth=0, anchor="w", padding=(14, 13), font=theme.FONT,
-            focuscolor="#ffffff",
         )
         style.map(
             "AIConfigNav.TButton",
-            background=[("selected", theme.SIDEBAR_ACTIVE), ("active", theme.SIDEBAR_HOVER),
-                        ("focus", theme.SIDEBAR_HOVER)],
-            foreground=[("selected", "#ffffff"), ("active", "#ffffff")],
-            bordercolor=[("focus", "#8baaff"), ("selected", theme.SIDEBAR_ACTIVE),
-                         ("active", theme.SIDEBAR_HOVER)],
+            background=[("selected", "#dbeafe"), ("pressed", "#dbeafe"),
+                        ("active", "#e7eef8"), ("focus", "#e7eef8"), ("!disabled", theme.BG)],
+            foreground=[("disabled", theme.MUTED), ("selected", "#1d4ed8"), ("!disabled", "#475569")],
         )
         self.nav = {}
         for row, (key, label) in enumerate([("models", "模型选择"), *PROVIDERS.items()]):
