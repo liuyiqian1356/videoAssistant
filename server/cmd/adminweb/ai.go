@@ -11,6 +11,7 @@ import (
 var aiPage = template.Must(template.ParseFS(assets, "ai.tmpl", "layout.tmpl"))
 
 type aiView struct {
+	Catalog                               template.JS
 	CSRF, Error, Notice                   string
 	Text, Image, Vision                   aiconfig.Model
 	TextHasKey, ImageHasKey, VisionHasKey bool
@@ -30,7 +31,7 @@ func (a *app) ai(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "无法读取 AI 配置", 500)
 		return
 	}
-	v := aiView{CSRF: a.csrf}
+	v := aiView{CSRF: a.csrf, Catalog: template.JS(catalogBytes)}
 	status := 200
 	if r.Method == http.MethodPost {
 		next := aiconfig.Config{ProviderKeys: make(map[string]string)}

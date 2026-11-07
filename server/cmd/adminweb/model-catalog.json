@@ -1,0 +1,119 @@
+{
+  "deepseek": {
+    "text": [
+      "deepseek-flash",
+      "deepseek-v4-pro"
+    ],
+    "image": [],
+    "vision": [
+      "deepseek-flash"
+    ]
+  },
+  "volcengine": {
+    "text": [
+      "doubao-seed-2-1-lite-260915",
+      "deepseek-v4-flash-ga-260731",
+      "deepseek-v4-pro-ga-260813",
+      "doubao-seed-2-0-lite-260428",
+      "doubao-seed-2-0-mini-260428",
+      "doubao-seed-2-1-pro-260628",
+      "doubao-seed-2-1-pro-260915",
+      "doubao-seed-2-1-turbo-260628",
+      "doubao-seed-character-260628",
+      "doubao-seed-evolving",
+      "glm-5-2-260617",
+      "glm-5-3-flash-260828"
+    ],
+    "image": [
+      "doubao-seedream-5-0-flash-260915",
+      "doubao-seedream-5-0-pro-260628"
+    ],
+    "vision": [
+      "doubao-seed-2-1-lite-260915",
+      "doubao-seed-2-0-lite-260428",
+      "doubao-seed-2-0-mini-260428",
+      "doubao-seed-2-1-pro-260628",
+      "doubao-seed-2-1-pro-260915",
+      "doubao-seed-2-1-turbo-260628",
+      "doubao-seed-character-260628",
+      "doubao-seed-evolving",
+      "glm-5-3-flash-260828"
+    ]
+  },
+  "openai": {
+    "text": [
+      "gpt-6-luna",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-2024-08-06",
+      "gpt-4o-2024-11-20",
+      "gpt-4o-mini",
+      "gpt-5",
+      "gpt-5-mini",
+      "gpt-5-nano",
+      "gpt-5.1",
+      "gpt-5.2",
+      "gpt-5.4",
+      "gpt-5.4-mini",
+      "gpt-5.4-nano",
+      "gpt-5.5",
+      "gpt-5.6",
+      "gpt-5.6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-6-astra",
+      "gpt-6-sol",
+      "gpt-6.1-sol",
+      "gpt-6.1-terra",
+      "o3"
+    ],
+    "image": [
+      "gpt-image-2.6-flare",
+      "gpt-image-2",
+      "gpt-image-2.5-flare",
+      "gpt-image-2.5-sunburst",
+      "gpt-image-2.6-sunburst"
+    ],
+    "vision": [
+      "gpt-6-luna",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "gpt-4o",
+      "gpt-4o-2024-08-06",
+      "gpt-4o-2024-11-20",
+      "gpt-4o-mini",
+      "gpt-5",
+      "gpt-5-mini",
+      "gpt-5-nano",
+      "gpt-5.1",
+      "gpt-5.2",
+      "gpt-5.4",
+      "gpt-5.4-mini",
+      "gpt-5.4-nano",
+      "gpt-5.5",
+      "gpt-5.6",
+      "gpt-5.6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-6-astra",
+      "gpt-6-sol",
+      "gpt-6.1-sol",
+      "gpt-6.1-terra",
+      "o3"
+    ]
+  },
+  "minimax": {
+    "text": [
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M3"
+    ],
+    "image": [
+      "image-01"
+    ],
+    "vision": [
+      "MiniMax-M3.1-Flash",
+      "MiniMax-M3"
+    ]
+  }
+}

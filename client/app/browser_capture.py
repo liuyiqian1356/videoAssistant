@@ -86,8 +86,8 @@ async function capture() {
     const options = {format: "png", captureBeyondViewport: fullPage === "1"};
     if (options.captureBeyondViewport) {
       const {cssContentSize} = await call("Page.getLayoutMetrics");
-      options.clip = {x: 0, y: 0, width: cssContentSize.width,
-                      height: cssContentSize.height, scale: 1};
+      options.clip = {x: 0, y: 0, width: Math.max(1472, Math.ceil(cssContentSize.width)),
+                      height: Math.max(1050, Math.ceil(cssContentSize.height)), scale: 1};
     }
     stage = "生成 PNG";
     console.error("截图阶段：" + stage);
@@ -226,7 +226,7 @@ def _capture_png(url, target, should_stop, *, ready, prepare="", full_page=False
                     return False
                 with Image.open(image_path) as image:
                     if image.format != "PNG" or image.width < 1472 or image.height < 1050:
-                        raise RuntimeError("浏览器返回的 PNG 尺寸异常")
+                        raise RuntimeError(f"浏览器返回的 PNG 尺寸异常：{image.width}×{image.height}")
                     image.verify()
                 target.parent.mkdir(parents=True, exist_ok=True)
                 temp = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)

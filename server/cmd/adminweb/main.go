@@ -25,7 +25,7 @@ import (
 	"license-mvp/server/internal/store"
 )
 
-//go:embed dashboard.tmpl ai.tmpl layout.tmpl
+//go:embed dashboard.tmpl ai.tmpl layout.tmpl model-catalog.json
 var assets embed.FS
 
 var dashboard = template.Must(template.ParseFS(assets, "dashboard.tmpl", "layout.tmpl"))
@@ -66,6 +66,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/admin/", a.home)
 	mux.HandleFunc("/admin/ai", a.ai)
+	mux.HandleFunc("/admin/ai/models", a.aiModels)
 	mux.HandleFunc("/admin/generate", a.generate)
 	mux.HandleFunc("/admin/revoke", a.revoke)
 	mux.HandleFunc("/admin/rebind", a.rebind)
@@ -88,7 +89,7 @@ func secureHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; base-uri 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'")
 		next.ServeHTTP(w, r)
 	})
 }
