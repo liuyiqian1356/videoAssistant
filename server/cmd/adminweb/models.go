@@ -53,6 +53,19 @@ func (a *app) aiModels(w http.ResponseWriter, r *http.Request) {
 		if key == "" {
 			key = c.ProviderKeys[provider]
 		}
+		if key == "" {
+			legacy := map[string]bool{}
+			for _, candidate := range []aiconfig.Model{c.Text, c.Image, c.Vision} {
+				if candidate.Provider == provider && candidate.APIKey != "" {
+					legacy[candidate.APIKey] = true
+				}
+			}
+			if len(legacy) == 1 {
+				for saved := range legacy {
+					key = saved
+				}
+			}
+		}
 	}
 	if len(key) > 4096 || strings.ContainsAny(key, "\r\n") {
 		http.Error(w, "Key 格式错误", 400)

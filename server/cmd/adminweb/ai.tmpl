@@ -1,47 +1,57 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>内置 AI 模型配置</title>
 <style>
 {{template "layout-css"}}
-*{box-sizing:border-box}body{margin:0;background:#f3f6fb;color:#243249;font:15px/1.6 system-ui,sans-serif}h1{font-size:28px;line-height:1.5;margin:0 0 5px}p{color:#69788d}form{display:grid;grid-template-columns:1fr 1fr;gap:22px}section{min-width:0;background:white;border:1px solid #dfe5ed;border-radius:14px;padding:24px}label{display:block;margin:18px 0 5px}input:not([type=checkbox]),select{width:100%;padding:11px;border:1px solid #ccd7e7;border-radius:7px;font:inherit}small{color:#687b95}button{padding:12px 28px;background:#3466e7;color:white;border:0;border-radius:8px;font:inherit;cursor:pointer}.footer{grid-column:1/-1}.notice,.error{padding:14px;border-radius:8px;margin:18px 0}.notice{background:#e6f5ea;color:#205e32}.error{background:#ffe9e9;color:#982b2b}@media(max-width:850px){form{grid-template-columns:1fr}section{padding:16px}}</style></head><body>
-<div class="admin-shell">
-{{template "sidebar" "ai"}}
-<main class="admin-content"><h1>内置 AI 模型</h1><p>用户未配置个人 Key 时使用这里的模型。内置 Key 仅保存在服务端，调用费用由对应平台账户承担。</p>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fb;color:#243249;font:15px/1.6 system-ui,sans-serif}h1{font-size:28px;margin:0}h2{font-size:21px;margin:0 0 22px}p,small{color:#69788d}button,input,select{font:inherit}input:not([type=checkbox]),select{width:100%;padding:11px 13px;background:#f5f7fc;color:#243249;border:1px solid #d6deeb;border-radius:7px}label{display:block;margin:0 0 7px}button{cursor:pointer;border:0;border-radius:7px;padding:11px 20px;background:#3466e7;color:white}button:disabled{opacity:.6;cursor:wait}[hidden]{display:none!important}.settings{display:grid;grid-template-columns:180px minmax(0,1fr);gap:20px;align-items:start;margin-top:24px}.settings-nav{background:#19263c;padding:12px;border-radius:10px;display:grid;gap:7px}.settings-nav button{background:transparent;text-align:left;color:#fff;padding:13px 14px}.settings-nav button[aria-selected=true]{background:#344b78}.settings-nav button:hover{background:#2b3c5d}.settings-page{background:#fff;border-radius:12px;padding:28px;min-width:0;min-height:420px}.service-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}.enable{margin-top:10px;font-size:14px;color:#69788d}.field{display:grid;grid-template-columns:175px minmax(0,1fr);align-items:center;gap:14px;margin:18px 0}.field label{margin:0}.key-note{margin:7px 0 18px 189px;display:block}.actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:22px 0 14px}.secondary{background:#edf1f8;color:#243249}.status{font-size:14px;color:#69788d}details{margin-top:24px;color:#69788d}summary{cursor:pointer}.footer{display:flex;align-items:center;gap:18px;margin-top:22px}.footer p{margin:0;font-size:14px}.notice,.error{padding:13px 16px;border-radius:8px;margin:18px 0}.notice{background:#e6f5ea;color:#205e32}.error{background:#ffe9e9;color:#982b2b}.lead{margin:8px 0 0}@media(max-width:1100px){.service-grid{grid-template-columns:1fr}.field{grid-template-columns:1fr;gap:6px}.key-note{margin-left:0}}@media(max-width:760px){.settings{grid-template-columns:1fr}.settings-nav{display:flex;overflow:auto}.settings-nav button{white-space:nowrap}.settings-page{padding:20px}.footer{align-items:flex-start;flex-direction:column}}
+</style></head><body><div class="admin-shell">{{template "sidebar" "ai"}}
+<main class="admin-content"><h1>内置 AI 模型</h1><p class="lead">先选择各用途的服务商，再配置对应的 API Key 和模型。客户端个人 Key 优先，内置 Key 仅保存在服务端。</p>
 {{if .Error}}<div class="error" role="alert">{{.Error}}</div>{{end}}{{if .Notice}}<div class="notice" role="status">{{.Notice}}</div>{{end}}
-<form method="post" action="/admin/ai"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<section><h2>文字模型</h2><label><input type="checkbox" name="text_enabled" {{if .Text.Enabled}}checked{{end}}> 启用内置文字生成</label>
-<label for="tp">服务商</label><select name="text_provider"><option value="deepseek" {{if eq .Text.Provider "deepseek"}}selected{{end}}>DeepSeek</option><option value="volcengine" {{if eq .Text.Provider "volcengine"}}selected{{end}}>火山方舟</option><option value="openai" {{if eq .Text.Provider "openai"}}selected{{end}}>OpenAI / GPT</option><option value="minimax" {{if eq .Text.Provider "minimax"}}selected{{end}}>MiniMax</option></select>
-<label for="tm">模型 ID</label><input id="tm" list="text_models" autocomplete="off" name="text_model" value="{{.Text.Model}}" maxlength="200" placeholder="填写服务商控制台中的模型 ID"><datalist id="text_models"></datalist><button type="button" data-refresh="text" style="margin-top:8px">刷新可用模型</button><small id="text_model_status" style="display:block">内置候选列表 · 2026-11-08，可输入自定义 Endpoint ID</small>
-<label for="tk">API Key</label><input id="tk" type="password" name="text_key" autocomplete="new-password" placeholder="留空保留原 Key" maxlength="4096"><small>{{if .TextHasKey}}已保存 Key{{else}}尚未配置 Key{{end}}，保存后不回显。</small><label><input type="checkbox" name="text_clear_key"> 清除已保存的文字 Key</label></section>
-<section><h2>图片模型</h2><label><input type="checkbox" name="image_enabled" {{if .Image.Enabled}}checked{{end}}> 启用内置图片生成</label>
-<label for="ip">服务商</label><select name="image_provider"><option value="volcengine" {{if eq .Image.Provider "volcengine"}}selected{{end}}>火山方舟</option><option value="openai" {{if eq .Image.Provider "openai"}}selected{{end}}>OpenAI / GPT</option><option value="minimax" {{if eq .Image.Provider "minimax"}}selected{{end}}>MiniMax</option></select>
-<label for="im">模型 ID / 推理接入点 ID</label><input id="im" list="image_models" autocomplete="off" name="image_model" value="{{.Image.Model}}" maxlength="200" placeholder="填写已开通的图片模型 ID"><datalist id="image_models"></datalist><button type="button" data-refresh="image" style="margin-top:8px">刷新可用模型</button><small id="image_model_status" style="display:block">内置候选列表 · 2026-11-08，可输入自定义 Endpoint ID</small>
-<label for="is">图片尺寸</label><input id="is" name="image_size" value="{{if .Image.Size}}{{.Image.Size}}{{end}}" placeholder="2048x2048"><small>留空自动匹配服务商；OpenAI 使用 1024x1536，火山使用 2048x2048，MiniMax 使用 3:4。</small>
-<label for="ik">API Key</label><input id="ik" type="password" name="image_key" autocomplete="new-password" placeholder="留空保留原 Key" maxlength="4096"><small>{{if .ImageHasKey}}已保存 Key{{else}}尚未配置 Key{{end}}，保存后不回显。</small><label><input type="checkbox" name="image_clear_key"> 清除已保存的图片 Key</label></section>
-<section><h2>分镜视觉模型</h2><label><input type="checkbox" name="vision_enabled" {{if .Vision.Enabled}}checked{{end}}> 启用关键帧视觉分析</label>
-<label for="vp">服务商</label><select name="vision_provider"><option value="minimax" {{if eq .Vision.Provider "minimax"}}selected{{end}}>MiniMax M3</option><option value="volcengine" {{if eq .Vision.Provider "volcengine"}}selected{{end}}>火山方舟</option><option value="openai" {{if eq .Vision.Provider "openai"}}selected{{end}}>OpenAI / GPT</option></select>
-<label for="vm">视觉模型 ID / Endpoint ID</label><input id="vm" list="vision_models" autocomplete="off" name="vision_model" value="{{.Vision.Model}}" maxlength="200"><datalist id="vision_models"></datalist><button type="button" data-refresh="vision" style="margin-top:8px">刷新可用模型</button><small id="vision_model_status" style="display:block">内置候选列表 · 2026-11-08，可输入自定义 Endpoint ID</small>
-<label for="vk">API Key</label><input id="vk" type="password" name="vision_key" autocomplete="new-password" placeholder="留空保留原 Key" maxlength="4096">
-<small>{{if .VisionHasKey}}已保存 Key{{else}}尚未配置 Key{{end}}。模型需支持图片输入。</small><label><input type="checkbox" name="vision_clear_key"> 清除已保存的视觉 Key</label></section>
-<section><h2>内置 GPT API Key</h2><p>供 OpenAI 文字、海报和视觉模型共用。单项设置了专用 Key 时优先使用专用 Key。</p>
-<label>OpenAI API Key</label><input type="password" name="openai_shared_key" autocomplete="new-password" maxlength="4096" placeholder="留空保留原 Key"><small>{{if .OpenAIHasKey}}已保存 GPT Key{{else}}尚未配置 GPT Key{{end}}，仅存服务端，不回显。</small><label><input type="checkbox" name="openai_clear_shared_key"> 清除 GPT Key</label></section>
-<section><h2>内置 MiniMax API Key</h2><p>供 MiniMax 文字、image-01 海报和 M3 视觉模型共用。</p>
-<label>MiniMax API Key</label><input type="password" name="minimax_shared_key" autocomplete="new-password" maxlength="4096" placeholder="留空保留原 Key"><small>{{if .MiniMaxHasKey}}已保存 MiniMax Key{{else}}尚未配置 MiniMax Key{{end}}，仅存服务端，不回显。</small><label><input type="checkbox" name="minimax_clear_shared_key"> 清除 MiniMax Key</label></section>
-<div class="footer"><button type="submit">保存模型配置</button><p>文字和图片需分别选用对应能力的模型，GPT 文字模型不能直接用作图片模型。MiniMax 支持文字和海报；视觉需选支持图片输入的 M3 系列模型。切换服务商请重新填写 Key。禁用后停止新的内置调用。每张卡密每分钟最多 36 次生成请求；服务端最多同时处理 4 个请求。文字和图片分别计费。</p></div></form></main></div><script>
-const modelCatalog={{.Catalog}};
-const aiForm=document.querySelector('form');
-function showModels(kind,ids){const list=document.getElementById(kind+'_models');list.replaceChildren(...[...new Set(ids)].map(id=>{const option=document.createElement('option');option.value=id;return option;}));}
-function localModels(kind){const provider=aiForm.elements[kind+'_provider'].value;showModels(kind,modelCatalog[provider]?.[kind]||[]);document.getElementById(kind+'_model_status').textContent='内置候选列表 · 2026-11-08，不代表账户已开通';}
-for(const kind of ['text','image','vision']){
- localModels(kind);
- aiForm.elements[kind+'_provider'].addEventListener('change',()=>localModels(kind));
- document.querySelector('[data-refresh="'+kind+'"]').addEventListener('click',async(event)=>{
-  const button=event.currentTarget;button.disabled=true;
-  const status=document.getElementById(kind+'_model_status');status.textContent='正在获取账号可见模型…';
-  const provider=aiForm.elements[kind+'_provider'].value;
-  const shared=aiForm.elements[provider+'_shared_key'];
-  const body=new URLSearchParams({csrf:aiForm.elements.csrf.value,provider,kind,key:aiForm.elements[kind+'_key'].value||shared?.value||''});
-  try {const response=await fetch('/admin/ai/models',{method:'POST',body});if(!response.ok)throw new Error('请求失败（'+response.status+'）');const result=await response.json();showModels(kind,result.models);status.textContent=result.message+'（'+result.models.length+' 个）';}
-  catch(error){status.textContent=error.message+'；保留内置候选列表';}
-  finally{button.disabled=false;}
- });
+<form method="post" action="/admin/ai" id="ai-form"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="layout_version" value="2">
+<div class="settings"><nav class="settings-nav" aria-label="AI 设置页签"><button type="button" data-page="models" aria-selected="true">模型选择</button>{{range .Providers}}<button type="button" data-page="{{.ID}}" aria-selected="false">{{.Name}}</button>{{end}}</nav>
+<div class="settings-content"><section class="settings-page" id="page-models"><h2>模型选择</h2><div class="service-grid">
+<div><label for="text-provider">文字生成服务</label><select id="text-provider" name="text_provider"><option value="deepseek" {{if eq .Text.Provider "deepseek"}}selected{{end}}>DeepSeek</option><option value="volcengine" {{if eq .Text.Provider "volcengine"}}selected{{end}}>火山方舟</option><option value="openai" {{if eq .Text.Provider "openai"}}selected{{end}}>OpenAI / GPT</option><option value="minimax" {{if eq .Text.Provider "minimax"}}selected{{end}}>MiniMax</option></select><label class="enable"><input type="checkbox" name="text_enabled" {{if .Text.Enabled}}checked{{end}}> 启用内置文字生成</label></div>
+<div><label for="image-provider">海报生成模型</label><select id="image-provider" name="image_provider"><option value="volcengine" {{if eq .Image.Provider "volcengine"}}selected{{end}}>火山方舟</option><option value="openai" {{if eq .Image.Provider "openai"}}selected{{end}}>OpenAI / GPT</option><option value="minimax" {{if eq .Image.Provider "minimax"}}selected{{end}}>MiniMax</option></select><label class="enable"><input type="checkbox" name="image_enabled" {{if .Image.Enabled}}checked{{end}}> 启用内置海报生成</label></div>
+<div><label for="vision-provider">分镜视觉模型</label><select id="vision-provider" name="vision_provider"><option value="volcengine" {{if eq .Vision.Provider "volcengine"}}selected{{end}}>火山方舟</option><option value="openai" {{if eq .Vision.Provider "openai"}}selected{{end}}>OpenAI / GPT</option><option value="minimax" {{if eq .Vision.Provider "minimax"}}selected{{end}}>MiniMax</option></select><label class="enable"><input type="checkbox" name="vision_enabled" {{if .Vision.Enabled}}checked{{end}}> 启用关键帧视觉分析</label></div>
+</div><p style="margin-top:30px">文字服务用于新剧名、简介和分镜脚本；海报模型生成图片；视觉模型读取关键帧并描述镜头。各服务商的模型 ID 在左侧对应页面选择。</p><details><summary>图片尺寸（可选）</summary><div class="field"><label for="image-size">图片尺寸</label><input id="image-size" name="image_size" value="{{.Image.Size}}" placeholder="留空自动匹配服务商"></div></details></section>
+{{range .Providers}}{{$provider := .}}<section class="settings-page" id="page-{{.ID}}" hidden><h2>{{.Name}}</h2>
+<div class="field"><label for="{{.ID}}-key">API Key</label><input id="{{.ID}}-key" type="password" name="{{.ID}}_shared_key" autocomplete="new-password" maxlength="4096" placeholder="留空保留已保存的 Key"></div>
+<small class="key-note">{{if .HasKey}}已保存 Key{{else}}尚未配置 Key{{end}}，不回显。一个 Key 可用于该服务商的各类模型。</small>
+{{range .Models}}{{$selected := .Selected}}<div class="field"><label for="{{$provider.ID}}-{{.Kind}}">{{.Label}}</label><select id="{{$provider.ID}}-{{.Kind}}" name="{{$provider.ID}}_{{.Kind}}_model" data-provider="{{$provider.ID}}" data-kind="{{.Kind}}">{{range .Options}}<option value="{{.}}" {{if eq . $selected}}selected{{end}}>{{.}}</option>{{end}}</select></div>{{end}}
+<div class="actions"><button type="button" class="secondary" data-refresh-provider="{{.ID}}">刷新模型列表</button><span class="status" id="{{.ID}}-status">未配置时默认选择第一项；可刷新账号可见模型。</span></div>
+<details><summary>高级设置</summary>{{range .Models}}<div class="field"><label for="{{$provider.ID}}-{{.Kind}}-custom">自定义{{.Label}}</label><input id="{{$provider.ID}}-{{.Kind}}-custom" name="{{$provider.ID}}_{{.Kind}}_custom" maxlength="200" data-custom-for="{{$provider.ID}}-{{.Kind}}" placeholder="未列出的模型或 Endpoint ID，留空使用上方选择"></div>{{end}}<label><input type="checkbox" name="{{.ID}}_clear_shared_key"> 清除该服务商已保存的 Key</label></details>
+</section>{{end}}
+</div></div><div class="footer"><button type="submit">保存模型配置</button><p>只切换页签不会保存；保存后，客户端下一次生成时生效。</p></div></form></main></div>
+<script>
+const catalog={{.Catalog}};
+const form=document.getElementById('ai-form');
+const pages=document.querySelectorAll('.settings-page');
+for(const button of document.querySelectorAll('[data-page]'))button.addEventListener('click',()=>{
+ for(const page of pages)page.hidden=page.id!=='page-'+button.dataset.page;
+ for(const nav of document.querySelectorAll('[data-page]'))nav.setAttribute('aria-selected',String(nav===button));
+});
+for(const input of document.querySelectorAll('[data-custom-for]'))input.addEventListener('input',()=>{
+ const select=document.getElementById(input.dataset.customFor),value=input.value.trim();
+ if(value){if(!Array.from(select.options).some(o=>o.value===value))select.add(new Option(value,value));select.value=value;}
+});
+for(const select of document.querySelectorAll('[data-kind]')){
+ if(!select.value&&select.options.length)select.selectedIndex=0;
+ select.addEventListener('change',()=>{document.getElementById(select.id+'-custom').value='';});
 }
+for(const button of document.querySelectorAll('[data-refresh-provider]'))button.addEventListener('click',async()=>{
+ const provider=button.dataset.refreshProvider,status=document.getElementById(provider+'-status');
+ const key=form.elements[provider+'_shared_key'].value;button.disabled=true;status.textContent='正在获取账号模型…';
+ try{
+  const fields=Array.from(document.querySelectorAll('select[data-provider="'+provider+'"]'));
+  const results=await Promise.all(fields.map(async(select)=>{
+   const body=new URLSearchParams({csrf:form.elements.csrf.value,provider,kind:select.dataset.kind,key});
+   const response=await fetch('/admin/ai/models',{method:'POST',body});if(!response.ok)throw new Error('请求失败（'+response.status+'）');
+   return {select,result:await response.json()};
+  }));
+  for(const {select,result} of results){
+   const ids=[...new Set(result.models.length?result.models:catalog[provider]?.[select.dataset.kind]||[])];
+   select.replaceChildren(...ids.map(id=>new Option(id,id)));if(ids.length)select.selectedIndex=0;
+   document.getElementById(select.id+'-custom').value='';
+  }
+  status.textContent=results.every(r=>r.result.source==='account')?'已获取账号可见模型，默认选中第一项；保存后生效。':'已更新候选模型并默认选中第一项；账号权限请以实际调用为准。';
+ }catch(error){status.textContent=error.message+'；保留现有选择。';}finally{button.disabled=false;}
+});
 </script></body></html>

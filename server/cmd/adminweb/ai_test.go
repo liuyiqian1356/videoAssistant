@@ -68,3 +68,61 @@ func TestSharedProviderKeysRemainServerSide(t *testing.T) {
 		t.Fatal("blank input should keep key")
 	}
 }
+
+func TestProviderLayoutDefaultsAndSavedProfiles(t *testing.T) {
+	a := &app{csrf: "csrf", aiPath: filepath.Join(t.TempDir(), "ai.json")}
+	form := url.Values{"csrf": {"csrf"}, "layout_version": {"2"}, "text_provider": {"openai"}, "text_enabled": {"on"}, "image_provider": {"volcengine"}, "vision_provider": {"volcengine"}, "openai_shared_key": {"private-gpt"}}
+	w := httptest.NewRecorder()
+	a.ai(w, postForm("/admin/ai", form))
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	c, _ := aiconfig.Load(a.aiPath)
+	if c.Text.Model != modelCatalog["openai"]["text"][0] || c.Image.Model != modelCatalog["volcengine"]["image"][0] || c.Vision.Model != modelCatalog["volcengine"]["vision"][0] {
+		t.Fatal("missing defaults")
+	}
+	if strings.Contains(w.Body.String(), "private-gpt") {
+		t.Fatal("key leaked")
+	}
+	form.Set("openai_shared_key", "")
+	form.Set("openai_text_model", "saved-custom-gpt")
+	form.Set("text_provider", "minimax")
+	form.Set("minimax_shared_key", "private-mini")
+	w = httptest.NewRecorder()
+	a.ai(w, postForm("/admin/ai", form))
+	c, _ = aiconfig.Load(a.aiPath)
+	if w.Code != 200 || c.Text.Provider != "minimax" || c.Text.Model != modelCatalog["minimax"]["text"][0] || c.ProviderModels["openai"]["text"] != "saved-custom-gpt" {
+		t.Fatal("provider choices were not retained")
+	}
+	form.Set("minimax_shared_key", "")
+	form.Set("text_provider", "openai")
+	w = httptest.NewRecorder()
+	a.ai(w, postForm("/admin/ai", form))
+	c, _ = aiconfig.Load(a.aiPath)
+	if w.Code != 200 || c.Text.Model != "saved-custom-gpt" || aiconfig.Resolve(c, c.Text).APIKey != "private-gpt" {
+		t.Fatal("switching back lost model or key")
+	}
+}
+
+func TestProviderLayoutPreservesLegacyKey(t *testing.T) {
+	a := &app{csrf: "csrf", aiPath: filepath.Join(t.TempDir(), "ai.json")}
+	old := aiconfig.Config{Text: aiconfig.Model{Provider: "deepseek", Model: "custom-legacy", APIKey: "private-legacy", Enabled: true}, Image: aiconfig.Model{Provider: "volcengine"}, Vision: aiconfig.Model{Provider: "volcengine"}}
+	if err := aiconfig.Save(a.aiPath, old); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"csrf": {"csrf"}, "layout_version": {"2"}, "text_provider": {"deepseek"}, "text_enabled": {"on"}, "deepseek_text_model": {"custom-legacy"}, "image_provider": {"volcengine"}, "vision_provider": {"volcengine"}}
+	w := httptest.NewRecorder()
+	a.ai(w, postForm("/admin/ai", form))
+	c, _ := aiconfig.Load(a.aiPath)
+	if w.Code != 200 || aiconfig.Resolve(c, c.Text).APIKey != "private-legacy" || c.Text.Model != "custom-legacy" {
+		t.Fatal("legacy key/model changed")
+	}
+	form.Del("text_enabled")
+	form.Set("deepseek_clear_shared_key", "on")
+	w = httptest.NewRecorder()
+	a.ai(w, postForm("/admin/ai", form))
+	c, _ = aiconfig.Load(a.aiPath)
+	if w.Code != 200 || aiconfig.Resolve(c, c.Text).APIKey != "" {
+		t.Fatal("provider key not cleared")
+	}
+}

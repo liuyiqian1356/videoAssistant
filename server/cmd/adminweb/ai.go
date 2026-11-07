@@ -12,6 +12,7 @@ var aiPage = template.Must(template.ParseFS(assets, "ai.tmpl", "layout.tmpl"))
 
 type aiView struct {
 	Catalog                               template.JS
+	Providers                             []providerView
 	CSRF, Error, Notice                   string
 	Text, Image, Vision                   aiconfig.Model
 	TextHasKey, ImageHasKey, VisionHasKey bool
@@ -34,7 +35,7 @@ func (a *app) ai(w http.ResponseWriter, r *http.Request) {
 	v := aiView{CSRF: a.csrf, Catalog: template.JS(catalogBytes)}
 	status := 200
 	if r.Method == http.MethodPost {
-		next := aiconfig.Config{ProviderKeys: make(map[string]string)}
+		next := aiconfig.Config{ProviderKeys: make(map[string]string), ProviderModels: c.ProviderModels}
 		for provider, key := range c.ProviderKeys {
 			next.ProviderKeys[provider] = key
 		}
@@ -66,6 +67,9 @@ func (a *app) ai(w http.ResponseWriter, r *http.Request) {
 				m.APIKey = item.old.APIKey
 			}
 		}
+		if r.PostForm.Get("layout_version") == "2" {
+			applyProviderForm(&next, c, r.PostForm)
+		}
 		if err = aiconfig.Validate(next); err != nil {
 			v.Error = err.Error()
 			status = 400
@@ -78,6 +82,7 @@ func (a *app) ai(w http.ResponseWriter, r *http.Request) {
 			v.Notice = "AI 模型配置已保存，客户端下次生成时生效"
 		}
 	}
+	v.Providers = providerViews(c)
 	v.TextHasKey = c.Text.APIKey != ""
 	v.OpenAIHasKey = c.ProviderKeys["openai"] != ""
 	v.MiniMaxHasKey = c.ProviderKeys["minimax"] != ""

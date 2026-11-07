@@ -17,10 +17,11 @@ type Model struct {
 	APIKey   string `json:"api_key,omitempty"`
 }
 type Config struct {
-	Text         Model             `json:"text"`
-	Image        Model             `json:"image"`
-	Vision       Model             `json:"vision"`
-	ProviderKeys map[string]string `json:"provider_keys,omitempty"`
+	Text           Model                        `json:"text"`
+	Image          Model                        `json:"image"`
+	Vision         Model                        `json:"vision"`
+	ProviderKeys   map[string]string            `json:"provider_keys,omitempty"`
+	ProviderModels map[string]map[string]string `json:"provider_models,omitempty"`
 }
 
 // A capability-specific credential takes precedence over the provider's shared key.
@@ -48,6 +49,16 @@ func Load(path string) (Config, error) {
 	return c, err
 }
 func Validate(c Config) error {
+	for provider, models := range c.ProviderModels {
+		if provider != "openai" && provider != "minimax" && provider != "deepseek" && provider != "volcengine" {
+			return errors.New("不支持的模型服务商")
+		}
+		for kind, model := range models {
+			if kind != "text" && kind != "image" && kind != "vision" || len(model) > 200 {
+				return errors.New("服务商模型配置格式错误")
+			}
+		}
+	}
 	for provider, key := range c.ProviderKeys {
 		if provider != "openai" && provider != "minimax" && provider != "deepseek" && provider != "volcengine" {
 			return errors.New("不支持的服务商 Key")
