@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 import tempfile
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageStat
+from PIL import Image, ImageDraw, ImageChops, ImageFilter, ImageFont, ImageOps, ImageStat
 
 from .ffmpeg_tools import extract_frame, probe_duration_seconds
 
@@ -27,54 +27,144 @@ def _font(size):
     raise RuntimeError("海报排版需要中文字体，请安装宋体、楷体或 Noto CJK 字体")
 
 
-def _title_lines(title):
+def _segmented_regions(image):
+    """PPHumanSeg (OpenCV Zoo, Apache-2.0); all inference remains local."""
+    model = Path(__file__).resolve().parents[1] / "assets/models/human_segmentation_pphumanseg_2023mar.onnx"
+    if not model.is_file():
+        return []
+    try:
+        import cv2
+        import numpy as np
+        tensor = np.asarray(image.convert("RGB").resize((192,192)), dtype=np.float32)/127.5-1
+        net = cv2.dnn.readNet(str(model))
+        net.setInput(tensor.transpose(2,0,1)[None])
+        output = net.forward()[0].transpose(1,2,0)
+        probabilities = cv2.resize(output, image.size)
+        foreground = (probabilities[:,:,1] > .35).astype(np.uint8)
+        # Protect contour gaps and details such as hair and fingers.
+        foreground = cv2.dilate(foreground, np.ones((21,21), np.uint8))
+        count, _, stats, _ = cv2.connectedComponentsWithStats(foreground)
+        boxes = []
+        for x,y,w,h,area in stats[1:count]:
+            if area >= image.width*image.height*.005:
+                boxes.append((int(x),int(y),int(x+w),int(y+h)))
+        return boxes
+    except Exception:
+        # A failed local detector never causes another paid generation request.
+        return []
+
+
+def subject_regions(image):
+    """Local people/face detection; no cloud service or runtime weight download.
+
+    A conservative central subject area protects stylized characters when the
+    photographic detectors miss. Face regions include hair/helmets and torso.
+    Coordinates refer to the final artwork, after fitting/cropping.
+    """
+    width, height = image.size
+    boxes = _segmented_regions(image)
+    if boxes:
+        return [(max(0,x-int(width*.035)), max(0,y-int(min(height*.15,(b-y)*.2))),
+                 min(width,r+int(width*.035)), min(height,b+20)) for x,y,r,b in boxes]
+    try:
+        import cv2
+        import numpy as np
+        scale = min(1, 520 / max(image.size))
+        preview = image.resize((round(width * scale), round(height * scale)))
+        rgb = np.asarray(preview.convert("RGB"))
+        hog = cv2.HOGDescriptor()
+        hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
+        if rgb.shape[0] >= 128 and rgb.shape[1] >= 64:
+            people, _ = hog.detectMultiScale(rgb, winStride=(8, 8), padding=(8, 8), scale=1.08)
+            for x, y, w, h in people:
+                boxes.append((x / scale, y / scale, (x + w) / scale, (y + h) / scale))
+        cascade_path = Path(getattr(cv2.data, "haarcascades", "")) / "haarcascade_frontalface_default.xml"
+        if cascade_path.is_file():
+            faces = cv2.CascadeClassifier(str(cascade_path)).detectMultiScale(
+                cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), scaleFactor=1.1, minNeighbors=4, minSize=(22, 22))
+            for x, y, w, h in faces:
+                boxes.append(((x - .6*w)/scale, (y - .75*h)/scale,
+                              (x + 1.6*w)/scale, min(height, (y + 5*h)/scale)))
+    except (ImportError, AttributeError, RuntimeError):
+        pass
+    if not boxes:
+        boxes = [(width * .16, 0, width * .84, height)]
+    return [(max(0, int(x-14)), max(0, int(y-14)), min(width, int(r+14)), min(height, int(b+14)))
+            for x, y, r, b in boxes]
+
+
+def title_layout(image, title, protected=None):
+    """Fit the complete title into an empty rectangle, never across a subject."""
     title = title.strip()
     if not title:
         raise ValueError("海报标题不能为空")
-    # Split at a subtitle boundary where possible, otherwise balance 2–3 lines.
-    if "：" in title:
-        first, second = title.split("：", 1)
-        if 2 <= len(first) <= 8 and 1 <= len(second) <= 12:
-            width = math.ceil(len(second) / max(1, math.ceil(len(second) / 7)))
-            return [first] + [second[i:i + width] for i in range(0, len(second), width)]
-    width = min(7, max(4, math.ceil(len(title) / (2 if len(title) <= 14 else 3))))
-    return [title[i:i + width] for i in range(0, len(title), width)]
+    width, height = image.size
+    protected = subject_regions(image) if protected is None else protected
+    margin = 24
+    # Rectangle boundaries are determined by subjects, not a fixed title position.
+    xs = sorted({margin, width-margin, *(max(margin, min(width-margin, int(v))) for box in protected for v in (box[0], box[2]))})
+    ys = sorted({margin, height-margin, *(max(margin, min(height-margin, int(v))) for box in protected for v in (box[1], box[3]))})
+    options = []
+    for x in xs:
+        for right in xs:
+            if right-x < 66: continue
+            for y in ys:
+                for bottom in ys:
+                    if bottom-y < 60: continue
+                    if any(x < r and right > l and y < b and bottom > t for l,t,r,b in protected): continue
+                    for count in range(1, min(24, len(title))+1):
+                        chunk = math.ceil(len(title)/count)
+                        lines = [title[i:i+chunk] for i in range(0, len(title), chunk)]
+                        available_w, available_h = right-x-24, bottom-y-24
+                        for size in range(min(150, int(available_h/len(lines))), 17, -2):
+                            font = _font(size)
+                            if max(font.getlength(line) for line in lines)+size*.12 > available_w: continue
+                            if len(lines)*(size+8) > available_h: continue
+                            # Large lettering first; prefer upper scene space on ties.
+                            detail = ImageStat.Stat(image.crop((x,y,right,bottom)).resize((48,48)).convert("L").filter(ImageFilter.FIND_EDGES)).mean[0]
+                            score = size - count*1.5 - y/height*8 - detail*.15
+                            options.append((score, (x,y,right,bottom), lines, size))
+                            break
+    if not options:
+        raise ValueError("海报人物周围没有可容纳完整标题的区域，请更换主题画面")
+    _, area, lines, size = max(options, key=lambda item:item[0])
+    return area, lines, size
+
+
+def title_mask(image, title, protected=None):
+    area, lines, size = title_layout(image, title, protected)
+    x,y,right,bottom = area
+    tile = Image.new("L", (right-x, bottom-y))
+    top = max(12, (tile.height-len(lines)*(size+8))//2)
+    font = _font(size)
+    for index, line in enumerate(lines):
+        lettering = Image.new("L", tile.size)
+        ImageDraw.Draw(lettering).text((tile.width/2, top+index*(size+8)+size/2), line,
+                                      font=font, fill=255, anchor="mm")
+        lettering = lettering.rotate((2,-2,1)[index%3], resample=Image.Resampling.BICUBIC)
+        tile = ImageChops.lighter(tile, lettering)
+    # Clip glow and shadow too: the entire title treatment stays outside subjects.
+    mask = Image.new("L", image.size)
+    mask.paste(tile, (x,y))
+    allowed = Image.new("L", image.size)
+    ImageDraw.Draw(allowed).rectangle((x,y,right-1,bottom-1), fill=255)
+    return mask, allowed, y
 
 
 def compose_poster(theme, title, *, existing_cover=False, layout_ready=False):
-    """Keep the subject intact; replace an existing cover's title zone.
-
-    Source covers usually reserve the upper part for lettering. Their lower
-    artwork supplies the subject, so the previous title never survives a rename.
-    """
     original = ImageOps.exif_transpose(theme).convert("RGB")
     if existing_cover:
         original = original.crop((0, round(original.height * .44), original.width, original.height))
     width, height = SIZE
-    # The actual artwork fills the canvas. Only glyph shadows/glow are added;
-    # there is no title panel, blurred extension, tint or background strip.
     canvas = ImageOps.fit(original, SIZE, method=Image.Resampling.LANCZOS).convert("RGBA")
-    lines = _title_lines(title)
-    size = min(150, int(280 / len(lines)))
-    while size > 30:
-        font = _font(size)
-        if max(font.getlength(line) for line in lines) <= 790:
-            break
-        size -= 2
-    mask = Image.new("L", SIZE)
-    title_top = 55
-    for index, line in enumerate(lines):
-        lettering = Image.new("L", (width, size * 2))
-        ImageDraw.Draw(lettering).text((width / 2, size), line, font=font,
-                                      fill=255, anchor="mm")
-        lettering = lettering.rotate((3, -2, 2)[index % 3], resample=Image.Resampling.BICUBIC)
-        mask.paste(lettering, (0, title_top + index * (size + 8) - size // 2), lettering)
+    mask, allowed, title_top = title_mask(canvas, title)
     # Metallic ivory/gold lettering, layered dark extrusion and a soft warm glow.
-    glow = mask.filter(ImageFilter.GaussianBlur(10))
+    glow = ImageChops.multiply(mask.filter(ImageFilter.GaussianBlur(10)), allowed)
     canvas.alpha_composite(Image.composite(Image.new("RGBA", SIZE, (238, 170, 55, 105)),
                                           Image.new("RGBA", SIZE), glow))
     shadow = Image.new("L", SIZE)
     shadow.paste(mask.filter(ImageFilter.MaxFilter(5)), (2, 4))
+    shadow = ImageChops.multiply(shadow, allowed)
     canvas.alpha_composite(Image.composite(Image.new("RGBA", SIZE, (61, 28, 10, 255)),
                                           Image.new("RGBA", SIZE), shadow))
     gold = Image.new("RGBA", SIZE)
@@ -87,7 +177,7 @@ def compose_poster(theme, title, *, existing_cover=False, layout_ready=False):
     return canvas.convert("RGB")
 
 
-def select_theme_frame(videos, should_stop, log, *, title="", synopsis=""):
+def select_theme_frame(videos, should_stop, log, *, title="", synopsis="", on_ai_failure=lambda _exc: None):
     """Sample several scenes; use vision for semantic selection when configured."""
     candidates = []
     videos = list(videos)
@@ -116,16 +206,22 @@ def select_theme_frame(videos, should_stop, log, *, title="", synopsis=""):
             from ..ai_storyboard.routing import vision_client
             from ..ai_storyboard.generator import _extract_json
             client = vision_client()
-            result = _extract_json(client.describe(
+            from ..ai_storyboard.retry import run_model_task, single_attempt
+            client = single_attempt(client)
+            def action():
+                result = _extract_json(client.describe(
                 "你是影视海报美术编辑，只输出 JSON。",
                 "从按顺序提供的候选帧选择最适合海报的一张。优先主角、多人关系、代表性场景和完整构图。"
                 "避免夸张眼睛、畸变、表情包式大特写、字幕遮脸、模糊黑屏。返回 index（从0开始）。"
                 f"作品主题：{title}。简介：{synopsis[:1000]}",
                 [item[1] for item in candidates[:8]],
-            ))
-            choice = result.get("index")
-            if isinstance(choice, int) and not isinstance(choice, bool) and 0 <= choice < min(8, len(candidates)):
-                selected = choice
+                ))
+                choice = result.get("index")
+                if not isinstance(choice, int) or isinstance(choice, bool) or not 0 <= choice < min(8, len(candidates)):
+                    raise ValueError("海报主题帧选择序号无效")
+                return choice
+            selected = run_model_task(action, label="海报主题帧视觉筛选", log=log, should_stop=should_stop)[0]
         except Exception as exc:
+            on_ai_failure(exc)
             log("delivery", f"海报主题帧使用本地画质筛选 — {exc}")
         return candidates[selected][2]

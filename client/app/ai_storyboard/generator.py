@@ -31,15 +31,22 @@ def _extract_json(text: str) -> dict:
         raise ProviderError(f"AI 返回的 JSON 无法解析：{e}；原始内容：{text[:300]}") from e
 
 
-def generate_storyboard(client: ChatClient, topic: str, scene_count: int = 6) -> Storyboard:
+def generate_storyboard(client: ChatClient, topic: str, scene_count: int = 6, *, log=lambda *_: None, should_stop=lambda: False) -> Storyboard:
+    from .retry import run_model_task, single_attempt
+    client = single_attempt(client)
     user_prompt = f"主题：{topic}\n生成 {scene_count} 个分镜。"
-    raw = client.complete(SYSTEM_PROMPT, user_prompt)
-    data = _extract_json(raw)
-
-    scenes = [
-        Scene(index=i, narration=s.get("narration", ""), visual_prompt=s.get("visual_prompt", ""))
-        for i, s in enumerate(data.get("scenes", []), start=1)
-    ]
-    if not scenes:
-        raise ProviderError("AI 返回的分镜列表为空")
-    return Storyboard(title=data.get("title", topic), scenes=scenes)
+    def action():
+        data = _extract_json(client.complete(SYSTEM_PROMPT, user_prompt))
+        if not isinstance(data, dict) or not isinstance(data.get("scenes"), list):
+            raise ProviderError("AI 未返回有效分镜列表")
+        scenes = []
+        for i, item in enumerate(data["scenes"], 1):
+            if not isinstance(item, dict) or not isinstance(item.get("visual_prompt"), str) or not item["visual_prompt"].strip():
+                raise ProviderError(f"第 {i} 镜缺少画面描述")
+            if not isinstance(item.get("narration", ""), str):
+                raise ProviderError(f"第 {i} 镜旁白格式无效")
+            scenes.append(Scene(index=i, narration=item.get("narration", ""), visual_prompt=item["visual_prompt"]))
+        if not scenes:
+            raise ProviderError("AI 返回的分镜列表为空")
+        return Storyboard(title=data.get("title", topic), scenes=scenes)
+    return run_model_task(action, label="AI 分镜脚本", log=log, should_stop=should_stop)[0]

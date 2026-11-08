@@ -410,10 +410,10 @@ class WorkPanel(ttk.Frame):
                 source = Path(Journal(path).data["request"]["input_dir"])
                 selected = Path(self.in_var.get()).resolve()
                 if source == selected or (self.batch and source.parent == selected):
-                    paths.append(path)
+                    paths.append(Journal(path).path)
             except (OSError, ValueError, KeyError):
                 continue
-        self._repair_paths = paths
+        self._repair_paths = list(dict.fromkeys(paths))
         self._sync_repair_button()
 
     def _sync_repair_button(self):

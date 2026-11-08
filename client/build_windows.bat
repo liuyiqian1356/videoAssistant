@@ -34,11 +34,13 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed --name "%APP_NAME
   --add-data "vendor\fablecut\VERSION.json;fablecut" ^
   --add-data "vendor\fablecut\node\LICENSE;fablecut-node" ^
   --add-binary "vendor\fablecut\node\node.exe;fablecut-node" ^
+  --collect-data cv2 ^
   --collect-all rapidocr ^
   --collect-all onnxruntime ^
   --collect-all faster_whisper ^
   --collect-submodules app ^
   --collect-data app.jianying ^
+  --add-data "app\assets\models;app/assets/models" ^
   --add-data "app\assets\fonts;app/assets/fonts" ^
   --add-data "vendor\chromium\win64;chromium" ^
   --add-data "server_url.txt:." ^

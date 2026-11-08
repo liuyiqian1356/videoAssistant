@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import datetime
 import json
+import hashlib
 import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -108,6 +109,11 @@ def _safe_name(name: str) -> str:
     return "".join("_" if c in '\\/:*?"<>|' else c for c in name).strip() or "未命名作品"
 
 
+def identity_journal_path(req):
+    fingerprint = hashlib.sha256(str(req.input_dir.resolve()).encode()).hexdigest()[:16]
+    return Path(req.output_dir) / (".pending-" + fingerprint) / ".delivery-state.json"
+
+
 def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lambda: False,
              *, progress: ProgressFn = lambda _stage, _percent: None, on_journal=lambda _path: None) -> tuple[int, int]:
     """Returns (videos_ok, videos_failed). Never raises for per-video or
@@ -120,6 +126,12 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
         try:
             identity = generate_work_identity(req.input_dir, req.title, videos, should_stop, log)
         except Exception as exc:
+            if should_stop():
+                return 0, 0
+            pending = identity_journal_path(req)
+            identity_journal = Journal(pending, req)
+            identity_journal.record("identity", "identity", "剧名与简介生成", error=str(exc))
+            on_journal(pending)
             log("main", f"生成新剧名失败 — {exc}")
             if req.deliver_storyboard:
                 log("delivery", f"AI 分镜脚本未执行：作品预处理失败 — {exc}。"
@@ -136,6 +148,11 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
         return 0, len(videos)
     out_dir.mkdir(parents=True, exist_ok=True)
     journal = Journal(out_dir / ".delivery-state.json", req)
+    pending = identity_journal_path(req)
+    if pending.is_file() and pending != journal.path:
+        old = Journal(pending)
+        old.data["redirect"] = str(journal.path.resolve())
+        old.save()
     on_journal(journal.path)
     log("main", f"开始处理《{req.title}》：{len(videos)} 个视频 → {out_dir}")
 
@@ -270,6 +287,8 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
             package_assets.export_poster(req.input_dir, out_dir, req.title, synopsis, videos[0], log, should_stop,
                                          reuse_source=not bool(req.generated_synopsis), videos=videos, require_ai=True)
         except Exception as exc:
+            if should_stop():
+                return
             journal.record("poster", "poster", "AI 海报", error=str(exc))
             log("delivery", f"海报生成失败 — {exc}")
 
@@ -385,14 +404,14 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
 
     if req.deliver_storyboard and not should_stop():
         try:
-            journal.call("storyboard", "storyboard", "AI 分镜脚本", lambda: _deliver_ai_storyboard(req, out_dir, log, strict=True))
+            journal.call("storyboard", "storyboard", "AI 分镜脚本", lambda: _deliver_ai_storyboard(req, out_dir, log, strict=True, should_stop=should_stop))
         except Exception:
             pass
 
     return ok, failed
 
 
-def _deliver_ai_storyboard(req: WorkRequest, out_dir: Path, log: LogFn, *, strict=False) -> None:
+def _deliver_ai_storyboard(req: WorkRequest, out_dir: Path, log: LogFn, *, strict=False, should_stop=lambda: False) -> None:
     from .ai_storyboard.routing import chat_client, route_label
     try:
         client = chat_client()
@@ -403,7 +422,7 @@ def _deliver_ai_storyboard(req: WorkRequest, out_dir: Path, log: LogFn, *, stric
         return
     log("delivery", f"AI 分镜脚本：开始生成（{route_label(client)}）")
     try:
-        board = generate_storyboard(client, req.title)
+        board = generate_storyboard(client, req.title, log=log, should_stop=should_stop)
     except ProviderError as e:
         log("delivery", f"AI 分镜脚本生成失败 — {e}")
         if strict: raise

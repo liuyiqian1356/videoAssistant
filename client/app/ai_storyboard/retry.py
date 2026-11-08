@@ -1,0 +1,69 @@
+"""One retry budget per logical model task, including response validation."""
+from __future__ import annotations
+import copy
+import io
+import time
+from PIL import Image
+from .providers import ProviderError, ChatClient, VolcengineImageClient
+
+MAX_RETRIES = 3
+
+class ModelTaskFailed(ProviderError):
+    def __init__(self, reason, attempts):
+        self.attempts = attempts
+        super().__init__(f"首次调用后已重试 {attempts - 1} 次仍未完成 — {reason}")
+
+class ModelTaskCancelled(ProviderError):
+    pass
+
+def _wait_retry(seconds, should_stop):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        if should_stop():
+            return False
+        time.sleep(min(.1, max(0, until - time.monotonic())))
+    return not should_stop()
+
+def single_attempt(client):
+    # Clone real transports only; retain fake clients' state in tests and relay clients.
+    if isinstance(client, ChatClient):
+        client = copy.copy(client)
+        client.attempts = 1
+    elif isinstance(client, VolcengineImageClient):
+        client = copy.copy(client)
+        client.client = single_attempt(client.client)
+    return client
+
+def run_model_task(action, *, label="模型任务", log=lambda *_: None,
+                   should_stop=lambda: False, wait=None):
+    wait = wait or _wait_retry
+    for attempt in range(MAX_RETRIES + 1):
+        if should_stop():
+            raise ModelTaskCancelled("模型任务已停止")
+        try:
+            result = action()
+            if should_stop():
+                raise ModelTaskCancelled("模型任务已停止")
+            if attempt:
+                log("delivery", f"{label}：第 {attempt} 次重试成功")
+            return result, attempt + 1
+        except ModelTaskCancelled:
+            raise
+        except Exception as exc:
+            if should_stop():
+                raise ModelTaskCancelled("模型任务已停止") from exc
+            reason = str(exc).split("；原始内容：", 1)[0][:700]
+            if attempt == MAX_RETRIES:
+                raise ModelTaskFailed(reason, attempt + 1) from exc
+            log("delivery", f"{label}：本次未完成，将重试 {attempt + 1}/{MAX_RETRIES} — {reason}")
+            if not wait(min(2 ** attempt, 4), should_stop):
+                raise ModelTaskCancelled("模型任务已停止") from exc
+
+def generate_image(client, prompt, *, log=lambda *_: None, should_stop=lambda: False, **kwargs):
+    client = single_attempt(client)
+    def action():
+        payload = client.generate(prompt, **kwargs)
+        with Image.open(io.BytesIO(payload)) as image:
+            image.verify()
+        return payload
+    return run_model_task(action, label="AI 图片生成", log=log, should_stop=should_stop)[0]

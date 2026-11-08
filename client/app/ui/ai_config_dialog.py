@@ -380,16 +380,18 @@ class AIConfigDialog(ttk.Frame):
 
         def worker():
             try:
+                from ..ai_storyboard.retry import generate_image, run_model_task, single_attempt
+                report = lambda _channel, message: self.events.put(message)
                 if kind == "image":
                     from PIL import Image
                     import io
-                    payload = routing.image_client(data).generate("一只陶瓷茶杯，简洁白色背景")
+                    payload = generate_image(routing.image_client(data), "一只陶瓷茶杯，简洁白色背景", log=report)
                     with Image.open(io.BytesIO(payload)) as result:
                         result.verify()
                 elif kind == "vision":
-                    routing.vision_client(data).describe("简洁描述图片。", "用一句话描述主要内容", [Path(image)])
+                    run_model_task(lambda: single_attempt(routing.vision_client(data)).describe("简洁描述图片。", "用一句话描述主要内容", [Path(image)]), label="测试视觉", log=report)
                 else:
-                    routing.chat_client(data).complete("你是接口连通性测试助手。", "请回复连接成功")
+                    run_model_task(lambda: single_attempt(routing.chat_client(data)).complete("你是接口连通性测试助手。", "请回复连接成功"), label="测试文字", log=report)
                 model = profile[{"text":"model", "image":"image_model", "vision":"vision_model"}[kind]]
                 self.events.put(f"测试成功（个人 Key · {PROVIDERS[provider]} · {model}）")
             except Exception as exc:

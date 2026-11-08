@@ -14,49 +14,25 @@ SYSTEM = (
 )
 
 
-class VisionAnalysisFailed(RuntimeError):
-    def __init__(self, reason, attempts):
-        self.attempts = attempts
-        super().__init__(f"首次调用后已重试 {attempts - 1} 次仍未完成 — {reason}")
+from ..ai_storyboard.retry import run_model_task, single_attempt, ModelTaskFailed, ModelTaskCancelled, _wait_retry
 
-
-def _wait_retry(seconds, should_stop):
-    until = time.monotonic() + seconds
-    while time.monotonic() < until:
-        if should_stop():
-            return False
-        time.sleep(min(.1, max(0, until - time.monotonic())))
-    return not should_stop()
-
+class VisionAnalysisFailed(ModelTaskFailed):
+    pass
 
 def analyze_shot(client, prompt, frames, log, should_stop, label):
     log("delivery", f"{label}：视觉分析调用 {route_label(client)}")
-    # Our ChatClient disables its transport retry here so the user-visible
-    # limit means four requests at most, even for 429/server errors.
-    once = getattr(type(client), "describe_once", None)
-    describe = client.describe_once if callable(once) else client.describe
-    for attempt in range(MAX_RETRIES + 1):
-        if should_stop():
-            return None
-        try:
-            retry_hint = "\n上次请求未完成或输出格式无效。请重新分析，确保 JSON 完整闭合、引号正确转义。" if attempt else ""
-            result = _extract_json(describe(SYSTEM, prompt + retry_hint, frames))
-            if not isinstance(result, dict):
-                raise ValueError("视觉模型未返回对象")
-            if not any(isinstance(result.get(key), str) and result[key].strip()
-                       for key in ("shot_summary", "prompt", "character_asset")):
-                raise ValueError("视觉模型未返回有效镜头描述")
-            if should_stop():
-                return None
-            if attempt:
-                log("delivery", f"{label}：视觉分析已补全（第 {attempt} 次重试成功）")
-            return result, attempt + 1
-        except Exception as exc:
-            if should_stop():
-                return None
-            reason = str(exc).split("；原始内容：", 1)[0][:700]
-            if attempt == MAX_RETRIES:
-                raise VisionAnalysisFailed(reason, attempt + 1) from exc
-            log("delivery", f"{label}：本次视觉分析未完成，将重试 {attempt + 1}/{MAX_RETRIES} — {reason}")
-            if not _wait_retry(min(2 ** attempt, 4), should_stop):
-                return None
+    client = single_attempt(client)
+    def action():
+        result = _extract_json(client.describe(SYSTEM, prompt, frames))
+        if not isinstance(result, dict):
+            raise ValueError("视觉模型未返回对象")
+        if not any(isinstance(result.get(key), str) and result[key].strip()
+                   for key in ("shot_summary", "prompt", "character_asset")):
+            raise ValueError("视觉模型未返回有效镜头描述")
+        return result
+    try:
+        return run_model_task(action, label=f"{label}：视觉分析", log=log, should_stop=should_stop, wait=_wait_retry)
+    except ModelTaskCancelled:
+        return None
+    except ModelTaskFailed as exc:
+        raise VisionAnalysisFailed(str(exc).split(" — ", 1)[-1], exc.attempts) from exc

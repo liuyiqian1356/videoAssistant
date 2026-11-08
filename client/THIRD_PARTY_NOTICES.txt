@@ -64,3 +64,10 @@ Copyright 2018 The Ma Shan Zheng Project Authors.
 Upstream: https://github.com/googlefonts/mashanzheng
 Distributed under the SIL Open Font License, Version 1.1. The font and
 complete license are included at app/assets/fonts in the packaged app.
+
+PPHumanSeg human segmentation model (OpenCV Zoo / PaddleHub)
+Source: https://github.com/opencv/opencv_zoo/tree/main/models/human_segmentation_pphumanseg
+License: Apache License 2.0; see app/assets/models/LICENSE-PPHumanSeg
+Copyright (C) 2021, Shenzhen Institute of Artificial Intelligence and Robotics for Society.
+Model: human_segmentation_pphumanseg_2023mar.onnx (unchanged)
+SHA-256: 552d8a984054e59b5d773d24b9b12022b22046ceb2bbc4c9aaeaceb36a9ddf24

@@ -178,7 +178,8 @@ class ConfigurationTests(unittest.TestCase):
                     patch.object(works, "process_video") as process:
                 self.assertEqual(works.run_work(req, lambda *args: None), (0, 1))
                 process.assert_not_called()
-            self.assertFalse(req.output_dir.exists())
+            self.assertFalse((req.output_dir / req.title).exists())
+            self.assertEqual(works.Journal(works.identity_journal_path(req)).failures[0][1]["kind"], "identity")
 
 
 if __name__ == "__main__":

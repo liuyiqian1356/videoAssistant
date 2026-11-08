@@ -25,11 +25,13 @@ printf '%s' "$LICENSE_SERVER_URL" > server_url.txt
 trap 'rm -f server_url.txt' EXIT
 pyinstaller --noconfirm --windowed --name "$APP_NAME" \
   --paths . \
+  --collect-data cv2 \
   --collect-all rapidocr \
   --collect-all onnxruntime \
   --collect-all faster_whisper \
   --collect-submodules app \
   --collect-data app.jianying \
+  --add-data "app/assets/models:app/assets/models" \
   --add-data "app/assets/fonts:app/assets/fonts" \
   --add-data "vendor/fablecut/editor:fablecut" \
   --add-data "vendor/fablecut/VERSION.json:fablecut" \

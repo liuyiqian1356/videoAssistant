@@ -75,7 +75,7 @@ class AIStoryboardFrame(ttk.Frame):
             for scene in board.scenes:
                 self.tree.insert('', 'end', iid=str(scene.index), values=(scene.narration, scene.visual_prompt, ''))
             self.status_var.set(f'已生成 {len(board.scenes)} 个分镜')
-        self._run('正在生成分镜文字…', lambda: generate_storyboard(chat_client(), topic, scene_count=count), done)
+        self._run('正在生成分镜文字…', lambda: generate_storyboard(chat_client(), topic, scene_count=count, should_stop=lambda: self._closed), done)
 
     def generate_image_for_selected(self):
         if self.storyboard is None or not self.tree.selection():
@@ -90,7 +90,8 @@ class AIStoryboardFrame(ttk.Frame):
             for scene in scenes:
                 try:
                     target = Path(out_dir) / f'scene_{scene.index:02d}.png'
-                    target.write_bytes(client.generate(scene.visual_prompt))
+                    from ..ai_storyboard.retry import generate_image
+                    target.write_bytes(generate_image(client, scene.visual_prompt, should_stop=lambda: self._closed))
                     completed.append((scene, target))
                 except (ProviderError, OSError) as exc:
                     errors.append(f'第 {scene.index} 镜：{exc}')

@@ -27,7 +27,20 @@ class Journal:
         self.path = Path(path)
         self.lock = threading.RLock()
         if request is None:
-            self.data = json.loads(self.path.read_text(encoding="utf-8"))
+            seen = set()
+            while True:
+                resolved = self.path.resolve()
+                if resolved in seen:
+                    raise ValueError("修复记录存在循环引用")
+                seen.add(resolved)
+                self.data = json.loads(self.path.read_text(encoding="utf-8"))
+                if not self.data.get("redirect"):
+                    break
+                destination = Path(self.data["redirect"]).resolve()
+                # Redirects only refer to another work under the same output root.
+                if destination.parent.parent != resolved.parent.parent:
+                    raise ValueError("修复记录引用不在当前输出目录内")
+                self.path = destination
         else:
             self.data = {"version": 1, "request": _json_value(request), "steps": {}}
             self.save()
@@ -65,9 +78,14 @@ class Journal:
 
 def pending_count(paths):
     total = 0
+    seen = set()
     for path in dict.fromkeys(paths):
         try:
-            total += len(Journal(path).failures)
+            journal = Journal(path)
+            resolved = journal.path.resolve()
+            if resolved not in seen:
+                total += len(journal.failures)
+                seen.add(resolved)
         except (OSError, ValueError):
             continue
     return total
@@ -130,7 +148,18 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
         log("delivery", f"开始修复：{label}")
         try:
             kind = step["kind"]
-            if kind == "poster":
+            if kind == "identity":
+                paths = []
+                works.run_work(req, log, should_stop, progress=progress, on_journal=paths.append)
+                if should_stop(): break
+                # Successful naming redirects this preflight record to the real
+                # work journal; subsequent repairs target only unfinished steps.
+                current = Journal(path)
+                if current.path.resolve() == journal.path.resolve():
+                    journal = current
+                    raise IncompleteDelivery(current.data["steps"][key]["error"])
+                return len(current.failures)
+            elif kind == "poster":
                 package_assets.export_poster(req.input_dir, out, req.title, req.generated_synopsis or package_assets.read_text(out,"简介.txt"),
                                              videos[0], log, should_stop, reuse_source=not bool(req.generated_synopsis),
                                              videos=videos, force=True, require_ai=True)
@@ -162,7 +191,7 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
                     title = f"{works._safe_name(req.title)}-第{n}集" if req.mode in works.VIDEO_MODES else video.stem
                     works.export_analysis_docx(analysis, out / f"{title}_分镜分析.docx", title=f"{title} 分镜分析")
             elif kind == "storyboard":
-                works._deliver_ai_storyboard(req, out, log, strict=True)
+                works._deliver_ai_storyboard(req, out, log, strict=True, should_stop=should_stop)
             elif kind == "video":
                 works._run_video_output(req, [Path(step["video"])], out, log, should_stop, progress, journal=journal,
                                         episode_numbers=[step["number"]])
