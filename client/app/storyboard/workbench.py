@@ -14,6 +14,7 @@ from ..ai_storyboard import config as ai_config
 
 from ..browser_capture import capture_png, serve_directory
 from .ffmpeg_tools import extract_frame
+from .vision_analysis import analyze_shot, VisionAnalysisFailed
 from .workbench_ui import TOOLBAR_CSS, TOOLBAR_SCRIPT, toolbar_html, extra_panels
 
 
@@ -74,6 +75,9 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
             if old.get("analysisStatus") == "complete":
                 shot["analysis"] = old["analysis"]
                 shot["analysisStatus"] = "complete"
+                for field in ("analysisRoute", "analysisAttempts"):
+                    if field in old:
+                        shot[field] = old[field]
 
     if client is not None and not should_stop():
         def enrich(shot):
@@ -82,33 +86,31 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
             if should_stop():
                 return
             try:
-                from ..ai_storyboard.generator import _extract_json
-
                 details = shot["analysis"]
                 prompt = (
                     f'镜头 {shot["index"]}，起止时间 {shot["startMs"] / 1000:.2f}–{shot["endMs"] / 1000:.2f} 秒。'
                     f'画面文字或字幕参考：{details["dialogue"][:1500]}。'
                     "图片依次为起幅、动作A、动作B、结束。"
                     "返回 JSON，包含 segment_title, shot_summary, prompt, novel_text, character_asset, motion_level。"
-                    "写清人物外形和衣着、场景、道具及前后动作变化，无法确认的内容留空。"
+                    "写清人物外形和衣着、场景、道具及前后动作变化，无法确认的内容留空。每个字段不超过200字。"
                 )
                 frames = [root / path for path in shot["referencePaths"]]
-                enriched = _extract_json(client.describe(
-                    "你是影视分镜分析师，根据关键帧分析实际画面。"
-                    "台词只采用已提供文字，不从静态图片臆造环境音、配乐或剧情后续。只输出 JSON。",
-                    prompt, frames,
-                ))
-                if not isinstance(enriched, dict):
-                    raise ValueError("视觉模型未返回对象")
-                if not any(isinstance(enriched.get(key), str) and enriched[key].strip()
-                           for key in ("shot_summary", "prompt", "character_asset")):
-                    raise ValueError("视觉模型未返回有效镜头描述")
+                route = getattr(client, "route_info", None)
+                if isinstance(route, dict):
+                    shot["analysisRoute"] = dict(route)
+                result = analyze_shot(client, prompt, frames, log, should_stop,
+                                      f'{video.name} 镜头 {shot["index"]}')
+                if result is None:
+                    return
+                enriched, shot["analysisAttempts"] = result
                 for key in details.keys() - {"dialogue", "ambient_sound", "music"}:
                     if isinstance(enriched.get(key), str) and enriched[key].strip():
                         details[key] = enriched[key].strip()
                 shot["analysisStatus"] = "complete"
             except Exception as exc:
                 shot["analysisStatus"] = "failed"
+                shot["analysisError"] = str(exc)[:1000]
+                shot["analysisAttempts"] = getattr(exc, "attempts", 1)
                 log("delivery", f'{video.name} 镜头 {shot["index"]}：视觉分析失败 — {exc}')
 
         concurrency = int(ai_config.settings().get("vision_concurrency", 3))

@@ -4,7 +4,7 @@ import tempfile
 
 from .generator import _extract_json
 from .providers import ProviderError
-from .routing import chat_client, vision_client
+from .routing import chat_client, vision_client, route_label
 from ..ocr_rename.engine import extract_text
 from ..storyboard.ffmpeg_tools import extract_frame, probe_duration_seconds
 from ..storyboard.package_assets import read_text, limit_synopsis
@@ -12,6 +12,7 @@ from ..storyboard.package_assets import read_text, limit_synopsis
 
 def generate_work_identity(folder, source_title, videos, should_stop, log):
     text_client = chat_client()
+    log("main", f"剧名与简介调用：{route_label(text_client)}")
     synopsis = read_text(folder, "简介.txt")
     evidence = synopsis[:3500]
     if not evidence:
@@ -37,7 +38,9 @@ def generate_work_identity(folder, source_title, videos, should_stop, log):
                         log("main", f"{video.name}：抽样文字识别失败 — {exc}")
             evidence = "\n".join(dict.fromkeys(texts))[:6000]
             try:
-                visual = vision_client().describe(
+                visual_client = vision_client()
+                log("main", f"内容摘要视觉调用：{route_label(visual_client)}")
+                visual = visual_client.describe(
                     "你是视频内容分析师。只根据给出的抽样画面归纳角色、场景和剧情线索，不能确定的内容注明。",
                     "这些画面来自同一部作品的不同时间位置，请整理一段中文内容摘要。",
                     frames[:8],

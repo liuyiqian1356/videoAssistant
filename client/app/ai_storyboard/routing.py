@@ -8,7 +8,7 @@ import time
 import urllib.error
 import urllib.request
 from . import config
-from .providers import ProviderError, make_chat_client, VolcengineImageClient, OpenAIImageClient, MiniMaxImageClient, image_data_url
+from .providers import ProviderError, make_chat_client, VolcengineImageClient, OpenAIImageClient, MiniMaxImageClient, image_data_url, validate_model_identifier
 from ..license import config as license_config, hwid, store
 
 
@@ -51,6 +51,25 @@ def server_models(*, refresh=False):
         return result
 
 
+
+PROVIDER_LABELS = {"deepseek":"DeepSeek", "volcengine":"火山方舟", "openai":"OpenAI", "minimax":"MiniMax"}
+
+
+def _route(client, source, provider, model):
+    from urllib.parse import urlsplit
+    endpoint = getattr(client, "base_url", "") or getattr(getattr(client, "client", None), "base_url", "")
+    client.route_info = {"source":source, "provider":provider, "model":model,
+                         "host":urlsplit(endpoint if source == "personal" else license_config.SERVER_URL).hostname or ""}
+    return client
+
+
+def route_label(client):
+    info = getattr(client, "route_info", None)
+    if not isinstance(info, dict):
+        return "调用来源未标记"
+    source = "个人 Key" if info.get("source") == "personal" else "后台内置"
+    return f"{source} · {PROVIDER_LABELS.get(info.get('provider'), info.get('provider') or '服务端')} · {info.get('model') or '服务端模型'} · {info.get('host') or '服务端接口'}"
+
 class ServerChatClient:
     def complete(self, system, user):
         result = _relay('/api/ai/generate', kind='text', system=system, prompt=user)
@@ -91,17 +110,19 @@ def chat_client(cfg=None):
     model = server_models().get("text", {})
     if not model.get("enabled"):
         raise ProviderError("后台尚未启用内置文字模型，请配置个人 API Key 或联系管理员")
-    return ServerChatClient()
+    return _route(ServerChatClient(), "builtin", model.get("provider", ""), model.get("model", ""))
 
 
 def _personal_chat(provider, profile, model, timeout):
-    return make_chat_client(
+    validate_model_identifier(provider, model.strip(), profile["base_url"])
+    client = make_chat_client(
         provider, profile["api_key"].strip(), model.strip(),
         base_url=profile["base_url"].strip(), timeout=int(timeout),
         protocol=profile["protocol"] if provider == "openai" else "chat",
         attempts=int(profile["attempts"]),
         disable_thinking=bool(profile["disable_thinking"]) and provider == "volcengine",
     )
+    return _route(client, "personal", provider, model.strip())
 
 
 def image_settings(cfg):
@@ -115,15 +136,16 @@ def image_client(cfg=None):
     if key:
         if not model:
             raise ProviderError("已填写个人图片 Key，请先在模型配置中选择海报模型")
+        validate_model_identifier(provider, model, profile["base_url"])
         options = dict(timeout=int(profile["image_timeout"]), base_url=profile["base_url"].strip(),
                        attempts=int(profile["attempts"]), download_timeout=int(profile["download_timeout"]))
         if provider == "openai":
-            return OpenAIImageClient(key, model, response_model=profile["poster_response_model"].strip(), **options)
-        return (MiniMaxImageClient if provider == "minimax" else VolcengineImageClient)(key, model, **options)
+            return _route(OpenAIImageClient(key, model, response_model=profile["poster_response_model"].strip(), **options), "personal", provider, model)
+        return _route((MiniMaxImageClient if provider == "minimax" else VolcengineImageClient)(key, model, **options), "personal", provider, model)
     model = server_models().get("image", {})
     if not model.get("enabled"):
         raise ProviderError("后台尚未启用内置图片模型，请配置个人图片 API Key 或联系管理员")
-    return ServerImageClient(model.get("model", "后台内置"))
+    return _route(ServerImageClient(model.get("model", "后台内置")), "builtin", model.get("provider", ""), model.get("model", ""))
 
 
 class ServerVisionClient:
@@ -143,6 +165,7 @@ def vision_client(cfg=None):
         if not model:
             raise ProviderError("已填写个人 Key，请先在模型配置中选择分镜视觉模型")
         return _personal_chat(provider, profile, model, profile["vision_timeout"])
-    if not server_models().get("vision", {}).get("enabled"):
+    model = server_models().get("vision", {})
+    if not model.get("enabled"):
         raise ProviderError("后台尚未启用内置视觉模型，请配置火山方舟或 OpenAI 的视觉模型")
-    return ServerVisionClient()
+    return _route(ServerVisionClient(), "builtin", model.get("provider", ""), model.get("model", ""))

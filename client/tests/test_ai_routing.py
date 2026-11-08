@@ -61,3 +61,20 @@ class MetadataCacheTests(unittest.TestCase):
             for _ in range(2):
                 with self.assertRaises(ProviderError): routing.server_models()
             self.assertEqual(relay.call_count, 2)
+
+class ProvenanceTests(unittest.TestCase):
+    def test_personal_image_and_vision_errors_never_fall_back(self):
+        cfg=routing.config.settings({});cfg['image_provider']=cfg['vision_provider']='volcengine'
+        cfg['providers']['volcengine'].update(api_key='private-key',image_model='doubao-seedream-5-0-flash-260915',vision_model='doubao-seed-2-1-lite-260915')
+        with patch.object(routing,'server_models',side_effect=AssertionError('must not load built-in')),patch.object(routing,'_relay',side_effect=AssertionError('must not fall back')):
+            image=routing.image_client(cfg);vision=routing.vision_client(cfg)
+            self.assertEqual(image.route_info['source'],'personal');self.assertEqual(vision.route_info['provider'],'volcengine')
+            self.assertNotIn('private-key',routing.route_label(image));self.assertIn('个人 Key',routing.route_label(image))
+            with patch.object(image.client,'_post',side_effect=ProviderError('404')):
+                with self.assertRaises(ProviderError):image.generate('poster')
+            with patch.object(vision,'_post',side_effect=ProviderError('timeout')):
+                with self.assertRaises(ProviderError):vision.describe('system','prompt',[])
+
+    def test_builtin_provenance_is_explicit(self):
+        with patch.object(routing,'server_models',return_value={'image':{'enabled':True,'provider':'minimax','model':'image-01'}}):
+            client=routing.image_client({});self.assertEqual(client.route_info['source'],'builtin');self.assertIn('MiniMax',routing.route_label(client))

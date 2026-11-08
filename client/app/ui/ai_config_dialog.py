@@ -7,7 +7,7 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 
 from ..ai_storyboard import config
-from ..ai_storyboard.providers import ProviderError, validate_base_url, list_models, model_choices
+from ..ai_storyboard.providers import ProviderError, validate_base_url, list_models, model_choices, validate_model_identifier, valid_model_identifier
 from ..ai_storyboard import routing
 from ..ai_storyboard import model_catalog
 from . import theme
@@ -175,7 +175,7 @@ class AIConfigDialog(ttk.Frame):
         for row, (label, key, kind) in enumerate(fields, start=4):
             ttk.Label(page, text=label, style="Card.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 14), pady=4)
             saved = variables[key].get().strip()
-            choices = model_catalog.merge_choices(provider, kind, [], saved)
+            choices = model_catalog.merge_choices(provider, kind, [], saved, base_url=variables["base_url"].get())
             if not saved and choices:
                 variables[key].set(choices[0])
             widget = ttk.Combobox(page, textvariable=variables[key], values=choices, state="readonly", width=30)
@@ -229,6 +229,10 @@ class AIConfigDialog(ttk.Frame):
                 widget.bind("<FocusOut>", lambda _event: self.refresh_models(provider, automatic=True))
         ttk.Label(advanced, text="仅在使用代理、独立图片 Key 或未列出的模型／Endpoint 时修改。\n超时、重试次数和分析并发由程序自动管理。",
                   style="Muted.TLabel", wraplength=500).grid(row=len(custom), column=0, columnspan=2, sticky="w", pady=8)
+        invalid = [variables[key].get().strip() for _label, key, _kind in fields
+                   if variables[key].get().strip() and not valid_model_identifier(provider, variables[key].get().strip(), variables["base_url"].get())]
+        if invalid:
+            self.model_status[provider].set("当前保存的“" + invalid[0][:40] + "”不是有效 Model ID，请重新选择；Key 已保留。")
         return page
 
     @staticmethod
@@ -289,7 +293,7 @@ class AIConfigDialog(ttk.Frame):
         for kind, (choices, all_models) in results.items():
             widget = self.model_widgets[provider][kind]
             current = widget.get().strip()
-            widget.configure(values=model_catalog.merge_choices(provider, kind, choices, current))
+            widget.configure(values=model_catalog.merge_choices(provider, kind, choices, current, base_url=signature[0]))
             self.custom_model_widgets[provider][kind].configure(
                 values=list(dict.fromkeys(([current] if current else []) + all_models + model_catalog.all_choices(provider))))
             if not current and len(choices) == 1:
@@ -302,6 +306,10 @@ class AIConfigDialog(ttk.Frame):
             message = "账号列表未识别到" + "、".join(missing) + "模型，已保留内置选项。调用权限以账号为准。"
         else:
             message = "账号模型列表已更新，并保留内置选项。调用权限可通过测试确认。"
+        invalid = [widget.get().strip() for widget in self.model_widgets[provider].values()
+                   if widget.get().strip() and not valid_model_identifier(provider, widget.get().strip(), signature[0])]
+        if invalid:
+            message += " 当前保存的“" + invalid[0][:40] + "”不是有效 Model ID，请重新选择；Key 已保留。"
         self.model_status[provider].set(message)
 
     def values(self):
@@ -340,6 +348,8 @@ class AIConfigDialog(ttk.Frame):
                 _provider, profile = routing._profile(data, kind)
                 key = (profile.get("image_api_key", "") or profile.get("api_key", "")) if kind == "image" else profile.get("api_key", "")
                 model = profile.get({"text": "model", "image": "image_model", "vision": "vision_model"}[kind], "")
+                if key and model:
+                    validate_model_identifier(_provider, model, profile["base_url"])
                 if key and not model:
                     label = {"text": "文字", "image": "海报", "vision": "分镜视觉"}[kind]
                     raise ProviderError(f"请先在 {PROVIDERS[_provider]} 页面选择{label}模型")
@@ -366,7 +376,7 @@ class AIConfigDialog(ttk.Frame):
         except ProviderError as exc:
             self.status.set(str(exc))
             return
-        self.status.set(f"正在测试 {PROVIDERS[provider]}…")
+        self.status.set(f"正在测试 {PROVIDERS[provider]}（个人 Key，模型：{profile[{'text':'model','image':'image_model','vision':'vision_model'}[kind]]}）…")
 
         def worker():
             try:
@@ -380,7 +390,8 @@ class AIConfigDialog(ttk.Frame):
                     routing.vision_client(data).describe("简洁描述图片。", "用一句话描述主要内容", [Path(image)])
                 else:
                     routing.chat_client(data).complete("你是接口连通性测试助手。", "请回复连接成功")
-                self.events.put("测试成功")
+                model = profile[{"text":"model", "image":"image_model", "vision":"vision_model"}[kind]]
+                self.events.put(f"测试成功（个人 Key · {PROVIDERS[provider]} · {model}）")
             except Exception as exc:
                 self.events.put(str(exc))
         threading.Thread(target=worker, daemon=True, name="ai-config-test").start()

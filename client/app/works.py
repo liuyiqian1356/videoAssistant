@@ -289,9 +289,10 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
     client = None
     if req.deliver_engineering and not should_stop():
         log("delivery", f"AI 分镜工程图任务已启用：{out_dir / 'AI分镜工程图'}")
-        from .ai_storyboard.routing import vision_client
+        from .ai_storyboard.routing import vision_client, route_label
         try:
             client = vision_client()
+            log("delivery", f"分镜视觉调用：{route_label(client)}")
         except Exception as exc:
             log("delivery", f"视觉模型不可用，工程图仅包含关键帧和识别文字 — {exc}")
 
@@ -392,7 +393,7 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
 
 
 def _deliver_ai_storyboard(req: WorkRequest, out_dir: Path, log: LogFn, *, strict=False) -> None:
-    from .ai_storyboard.routing import chat_client
+    from .ai_storyboard.routing import chat_client, route_label
     try:
         client = chat_client()
     except ProviderError as exc:
@@ -400,7 +401,7 @@ def _deliver_ai_storyboard(req: WorkRequest, out_dir: Path, log: LogFn, *, stric
             "请在「AI 服务配置」配置可用的文字模型，或由管理员启用后台内置文字模型；本次跳过脚本生成。")
         if strict: raise
         return
-    log("delivery", "AI 分镜脚本：开始生成（个人 Key 优先，否则使用后台内置模型）")
+    log("delivery", f"AI 分镜脚本：开始生成（{route_label(client)}）")
     try:
         board = generate_storyboard(client, req.title)
     except ProviderError as e:

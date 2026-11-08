@@ -69,10 +69,10 @@ def export_poster(source, target, title, synopsis, video, log, should_stop, *, r
     ai_error = None
     if cover:
         if not reuse_source and cover.stem != "主题图":
-            from ..ai_storyboard.routing import image_client
+            from ..ai_storyboard.routing import image_client, route_label
             try:
                 client = image_client()
-                log("delivery", f"AI 海报模型：{getattr(client, 'model', '后台内置')}")
+                log("delivery", f"AI 海报调用：{route_label(client)}")
                 if getattr(client, "supports_reference_image", False):
                     data = client.generate(
                         "将参考海报改为无字影视主题画面，保留主要人物外形、服饰、人物关系和核心道具。"
@@ -92,10 +92,10 @@ def export_poster(source, target, title, synopsis, video, log, should_stop, *, r
                          else compose_poster(original, title, existing_cover=cover.stem != "主题图"))
         log("delivery", "已采用源主题海报画面" + ("，重新排版新剧名" if not reuse_source else ""))
     elif synopsis and "剧情简介待补充" not in synopsis:
-        from ..ai_storyboard.routing import image_client
+        from ..ai_storyboard.routing import image_client, route_label
         try:
             client = image_client()
-            log("delivery", f"AI 海报模型：{getattr(client, 'model', '后台内置')}")
+            log("delivery", f"AI 海报调用：{route_label(client)}")
             data = client.generate(
                 "创作高品质竖版影视宣传海报的无字主题主视觉，人物关系和故事冲突鲜明，电影级光影，"
                 "主角中景或全身，结合标志性场景和关键道具，多层次构图。人物放在画面中下部，"

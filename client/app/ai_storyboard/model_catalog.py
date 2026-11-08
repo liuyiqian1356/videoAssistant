@@ -1,6 +1,6 @@
 """Offline model choices, supplemented by account-visible discovery."""
 from .model_catalog_data import MODELS, UPDATED_AT
-from .providers import model_choices
+from .providers import model_choices, valid_model_identifier
 
 DEFAULTS = {
     "minimax": {"text": "MiniMax-M3.1-Flash", "vision": "MiniMax-M3.1-Flash", "image": "image-01"},
@@ -25,6 +25,7 @@ def all_choices(provider):
     return sorted({item["id"] for item in MODELS.get(provider, [])})
 
 
-def merge_choices(provider, kind, discovered, current=""):
+def merge_choices(provider, kind, discovered, current="", *, base_url=""):
     """Retain offline and custom selections even if discovery returns no models."""
-    return list(dict.fromkeys(([current] if current else []) + list(discovered) + bundled_choices(provider, kind)))
+    values = ([current] if current else []) + list(discovered) + bundled_choices(provider, kind)
+    return [value for value in dict.fromkeys(values) if valid_model_identifier(provider, value, base_url)]

@@ -97,10 +97,13 @@ def record_episode(journal, number, video, episode):
     errors = []
     if episode.get("renderError"):
         errors.append("浏览器渲染：" + episode["renderError"])
-    if any(s.get("analysisStatus") != "complete" for s in episode["shots"]):
-        errors.append("部分镜头视觉分析失败或不可用")
+    failed_shots = [{"index":s.get("index"), "attempts":s.get("analysisAttempts",0),
+                     "error":s.get("analysisError", "视觉模型不可用"), "route":s.get("analysisRoute", {})}
+                    for s in episode["shots"] if s.get("analysisStatus") != "complete"]
+    if failed_shots:
+        errors.append("镜头视觉分析未完成：" + "、".join(str(s["index"]) for s in failed_shots))
     journal.record(f"engineering:{number}", "engineering", f"第{number}集 AI工程图", number=number,
-                   video=video, error="；".join(errors))
+                   video=video, failed_shots=failed_shots, error="；".join(errors))
 
 
 def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: None):
@@ -150,6 +153,7 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
                     episode = workbench.export_episode(root, n, video, analysis, client, log, should_stop, title=req.title, previous=previous)
                     if should_stop(): break
                     record_episode(journal, n, video, episode)
+                    step = journal.data["steps"][key]
                     episodes = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(root.glob("episode-*.json"))]
                     workbench.export_index(root, req.title, episodes)
                     if journal.data["steps"][key]["status"] == "failed":

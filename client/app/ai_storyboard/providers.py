@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import io
 import socket
 import json
@@ -98,6 +99,19 @@ def model_choices(models, kind):
     return sorted(result)
 
 
+
+def valid_model_identifier(provider, model, base_url=""):
+    """Ark display names are not Model IDs; custom proxy IDs remain supported."""
+    host = urllib.parse.urlsplit(base_url or PROVIDER_BASE_URLS.get(provider, "")).hostname or ""
+    if provider == "volcengine" and host.startswith("ark.") and host.endswith(".volces.com"):
+        return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", model))
+    return bool(model and not any(c in model for c in "\r\n"))
+
+
+def validate_model_identifier(provider, model, base_url=""):
+    if not valid_model_identifier(provider, model, base_url):
+        raise ProviderError(f"“{model[:60]}”不是有效的模型 ID，请选择 Model ID 或填写 ep- 开头的 Endpoint ID，不能使用“豆包”等显示名称")
+
 class ChatClient:
     def __init__(self, base_url, api_key, model, timeout=120, *, protocol="chat",
                  attempts=1, disable_thinking=False):
@@ -144,6 +158,12 @@ class ChatClient:
         content.extend({"type": "image_url", "image_url": {"url": image_data_url(path)}} for path in frames)
         return self.complete(system, content)
 
+    def describe_once(self, system, prompt, frames):
+        # The caller owns semantic retries, including JSON parsing. Avoid 4 x 3 requests.
+        single = copy.copy(self)
+        single.attempts = 1
+        return single.describe(system, prompt, frames)
+
     def _post(self, path, body):
         req = urllib.request.Request(
             self.base_url + path, data=json.dumps(body).encode("utf-8"),
@@ -166,7 +186,10 @@ class ChatClient:
                     time.sleep(min(2 ** attempt, 4))
                     continue
                 detail = self._error_detail(exc)
-                raise ProviderError(f"接口返回错误（{exc.code}）" + (f"：{detail}" if detail else "，请检查模型权限、密钥及额度")) from exc
+                hint = ""
+                if exc.code == 404 and "ark." in self.base_url:
+                    hint = "；当前 Model ID 不存在或此 Key 无权访问，请在方舟开通该版本，或选择已开通的模型／Endpoint ID。不会转用内置模型"
+                raise ProviderError(f"接口返回错误（{exc.code}）" + (f"：{detail}" if detail else "，请检查模型权限、密钥及额度") + hint) from exc
             except (TimeoutError, socket.timeout) as exc:
                 raise ProviderError(f"模型 {self.model} 请求 {path} 超时（{self.timeout} 秒），可稍后修复重试") from exc
             except (OSError, ValueError) as exc:

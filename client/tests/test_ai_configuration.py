@@ -183,3 +183,12 @@ class ConfigurationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ModelIdentifierTests(unittest.TestCase):
+    def test_display_name_is_not_offered_as_ark_id(self):
+        from app.ai_storyboard.providers import validate_model_identifier
+        choices=model_catalog.merge_choices('volcengine','image',['豆包','doubao-seedream-4-0-250828'],'豆包')
+        self.assertNotIn('豆包',choices);self.assertIn('doubao-seedream-4-0-250828',choices)
+        with self.assertRaises(ProviderError):validate_model_identifier('volcengine','豆包')
+        validate_model_identifier('volcengine','ep-20261108-abc')
+        self.assertIn('豆包',model_catalog.merge_choices('volcengine','image',[],'豆包',base_url='https://gateway.example/v1'))
