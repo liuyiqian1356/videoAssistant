@@ -15,8 +15,13 @@
     .generated{margin-top:17px;padding:15px;background:#f0f5ff;border:1px solid #d3e1ff;border-radius:10px}.generated strong{display:block;margin-bottom:9px}.generated textarea{width:100%;min-height:120px;border:1px solid #d7e1f2;border-radius:8px;padding:10px;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical}.copy{margin-top:8px;border:1px solid #abc0f5;background:#fff;color:var(--blue);border-radius:8px;padding:7px 12px;font-weight:650}
     .list-panel{padding:0;overflow:hidden}.list-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:22px 22px 0}.list-head small{color:var(--muted)}.filter{display:grid;grid-template-columns:minmax(140px,1fr) 112px 112px auto;gap:8px;padding:18px 22px}.filter button{border:1px solid #ccd9eb;background:#f7f9fd;color:var(--ink);border-radius:9px;padding:9px 14px;font-weight:650}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left}th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#778498;background:#f9fbfd;font-weight:700}th,td{padding:12px 14px;border-bottom:1px solid #ebeff4}td{font-size:12px}td:first-child,th:first-child{padding-left:22px}td:last-child,th:last-child{padding-right:22px}tbody tr:hover{background:#fafcff}.badge{display:inline-block;padding:3px 8px;border-radius:99px;font-size:11px;font-weight:700}.badge.unused{background:#eef2f6;color:#657387}.badge.active{background:#e8f4ed;color:#207449}.badge.expired{background:#fff1dc;color:#986514}.badge.revoked{background:#fde9eb;color:#a73440}.machine{max-width:150px;overflow:hidden;text-overflow:ellipsis;color:#7b8798}.note{max-width:150px;overflow:hidden;text-overflow:ellipsis;color:#59677a}.revoke{background:transparent;border:0;color:var(--red);font-size:12px;padding:4px}.empty{padding:48px 20px;text-align:center;color:var(--muted)}.pager{display:flex;justify-content:space-between;align-items:center;padding:15px 22px;color:var(--muted);font-size:12px}.pager a{padding:5px 9px;border:1px solid var(--line);border-radius:6px}.pager span{display:inline-flex;gap:7px}
     .machine-copy{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;border:0;padding:2px;background:none;color:var(--blue);font:inherit}.machine-copy:hover{text-decoration:underline}.machine-copy:focus-visible{outline:2px solid var(--blue);outline-offset:-2px;border-radius:3px}.machine-copy-status{display:block;color:var(--muted);font-size:11px}
-    .revoke-details summary{color:var(--red);cursor:pointer;list-style:none;font-size:12px}.revoke-details summary::-webkit-details-marker{display:none}.revoke-details[open]{min-width:135px}.revoke-details p{margin:8px 0 4px;color:var(--muted);white-space:normal}.revoke-details button{padding:5px 0;font-weight:700}
     @media(max-width:1100px){.stats{grid-template-columns:repeat(3,1fr)}.grid{grid-template-columns:1fr}}@media(max-width:650px){.top{align-items:center}.top{flex-wrap:wrap;gap:10px}.top a{white-space:nowrap}.stats{grid-template-columns:repeat(2,1fr)}.stat{padding:13px}.stat b{font-size:23px}.panel{padding:18px}.filter{grid-template-columns:1fr 1fr}.filter input{grid-column:1/-1}.filter button{grid-column:1/-1}}
+
+    @media(min-width:1000px){th:last-child,td:last-child{position:sticky;right:0;background:#fff;box-shadow:-1px 0 0 #e8edf4;z-index:1}th:last-child{background:#f9fbfd}tbody tr:hover td:last-child{background:#fafcff}}
+    .card-code{display:flex;align-items:center;gap:8px}.card-copy{flex:none;min-height:30px;border:0;border-radius:6px;background:#eef4ff;color:var(--blue);padding:5px 8px;font-size:11px;font-weight:650}.card-copy:hover{background:#dfeaff}.card-copy:focus-visible,.row-action:focus-visible{outline:2px solid var(--blue);outline-offset:2px}.card-copy-status{display:block;min-height:0;color:var(--muted);font-size:11px;margin-top:3px}.card-copy-status:empty{display:none}.card-copy-status.copy-success{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+    .row-actions{display:flex;align-items:center;gap:8px}.row-action{display:inline-flex;align-items:center;justify-content:center;min-height:32px;padding:6px 10px;border:0;border-radius:7px;background:#edf3ff;color:var(--blue);font-size:12px;font-weight:650;white-space:nowrap}.row-action:hover{background:#dfeaff}.row-action.danger{background:#fff0f1;color:var(--red)}.row-action.danger:hover{background:#fde3e6}
+    .card-dialog{width:min(520px,calc(100% - 32px));max-height:calc(100dvh - 40px);overflow:auto;padding:0;border:1px solid #e1e7f0;border-radius:18px;background:#fff;color:var(--ink);box-shadow:0 24px 80px #17243730}.card-dialog::backdrop{background:#17243766}.dialog-form{padding:26px}.dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:16px}.dialog-heading h2{font-size:20px}.dialog-close{display:grid;place-items:center;flex:none;width:34px;height:34px;border:0;border-radius:8px;background:#f1f5f9;color:#68768a;font-size:23px;line-height:1}.dialog-close:hover{background:#e6edf6}.dialog-intro{margin:8px 0 22px;color:var(--muted);font-size:13px;line-height:1.7}.dialog-context{display:grid;grid-template-columns:80px minmax(0,1fr);gap:10px 12px;margin:0 0 22px;padding:14px 16px;background:#f6f8fc;border-radius:10px;font-size:12px}.dialog-context dt{color:var(--muted)}.dialog-context dd{margin:0;min-width:0;overflow-wrap:anywhere}.dialog-context code{font-size:12px;white-space:normal}.dialog-field label{display:block;margin-bottom:8px;font-size:14px;font-weight:650}.dialog-field input{width:100%;min-width:0;height:48px;padding:11px 13px;border:1px solid #ced9e8;border-radius:10px;background:#fff;color:var(--ink);font:15px ui-monospace,SFMono-Regular,Menlo,monospace;outline:none}.dialog-field input:focus{border-color:#7499ef;box-shadow:0 0 0 3px #e9efff}.dialog-field input[aria-invalid=true]{border-color:#da7481;box-shadow:0 0 0 3px #fff0f1}.dialog-hint{display:flex;justify-content:space-between;gap:12px;margin-top:8px;color:var(--muted);font-size:12px;line-height:1.6}.dialog-hint span:last-child{white-space:nowrap}.dialog-error{color:#b2323c;font-size:12px;line-height:1.6;margin:9px 0 0}.dialog-error[hidden]{display:none}.dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:26px;padding-top:20px;border-top:1px solid #edf0f5}.dialog-actions button{min-width:96px;min-height:42px;padding:10px 18px;border:0;border-radius:9px;font-weight:650}.dialog-secondary{background:#f0f3f8;color:#526177}.dialog-primary{background:var(--blue);color:#fff}.dialog-primary:hover{background:#1b49b7}.dialog-danger{background:#bd3546;color:#fff}.dialog-danger:hover{background:#a62b3a}.dialog-actions button:disabled{background:#e7edf6;color:#8794a7;cursor:not-allowed}.card-dialog button:focus-visible{outline:2px solid #4b76e0;outline-offset:3px}html:has(.card-dialog[open]){overflow:hidden}
+    @media(max-width:520px){.dialog-form{padding:20px}.dialog-heading h2{font-size:19px}.dialog-context{grid-template-columns:1fr;gap:5px;padding:14px}.dialog-context dd+dt{margin-top:6px}.dialog-field input{font-size:16px}.dialog-hint{flex-wrap:wrap;gap:4px}.dialog-actions{margin-top:22px;gap:10px}.dialog-actions button{flex:1;min-width:0;min-height:46px}.row-action{min-height:36px}.card-copy{min-height:34px}}
   </style>
 </head>
 <body>
@@ -42,24 +47,123 @@
       <section class="panel list-panel"><div class="list-head"><h2>卡密列表</h2><small>当前匹配 {{.Matches}} 条 · 每页 50 条</small></div>
         <form class="filter" method="get" action="/admin/"><input name="q" value="{{.Query}}" placeholder="搜索卡密、备注或机器码" aria-label="搜索"><select name="status" aria-label="状态"><option value="">全部状态</option><option value="unused" {{if eq .Status "unused"}}selected{{end}}>未使用</option><option value="active" {{if eq .Status "active"}}selected{{end}}>已激活</option><option value="expired" {{if eq .Status "expired"}}selected{{end}}>已过期</option><option value="revoked" {{if eq .Status "revoked"}}selected{{end}}>已吊销</option></select><select name="plan" aria-label="套餐"><option value="">全部套餐</option><option value="30d" {{if eq .Plan "30d"}}selected{{end}}>30 天</option><option value="365d" {{if eq .Plan "365d"}}selected{{end}}>365 天</option><option value="lifetime" {{if eq .Plan "lifetime"}}selected{{end}}>永久</option></select><button type="submit">筛选</button></form>
         <div class="table-wrap"><table><thead><tr><th>卡密</th><th>套餐</th><th>状态</th><th>内置 AI</th><th>创建时间</th><th>到期时间</th><th>机器码</th><th>备注</th><th>操作</th></tr></thead><tbody>
-          {{range .Rows}}<tr><td><code>{{.Code}}</code></td><td>{{if eq .Plan "30d"}}30 天{{else if eq .Plan "365d"}}365 天{{else}}永久{{end}}</td><td><span class="badge {{.Status}}">{{if eq .Status "unused"}}未使用{{else if eq .Status "active"}}已激活{{else if eq .Status "expired"}}已过期{{else}}已吊销{{end}}</span></td><td><form method="post" action="/admin/builtin-ai"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="code" value="{{.Code}}"><input type="hidden" name="enabled" value="{{if .BuiltinAI}}false{{else}}true{{end}}"><span class="badge {{if .BuiltinAI}}active{{else}}unused{{end}}">{{if .BuiltinAI}}已开通{{else}}未开通{{end}}</span><button type="submit" class="revoke" style="color:var(--blue)">{{if .BuiltinAI}}关闭{{else}}开通{{end}}</button></form></td><td>{{.Created}}</td><td>{{.Expires}}</td><td class="machine" title="{{.Machine}}">{{if .Machine}}<button class="machine-copy" type="button" data-machine="{{.Machine}}" aria-label="复制机器码 {{.Machine}}" title="点击复制 {{.Machine}}" onclick="copyMachineCode(this)"><code>{{.Machine}}</code></button><span class="machine-copy-status" role="status"></span>{{else}}—{{end}}</td><td class="note" title="{{.Note}}">{{if .Note}}{{.Note}}{{else}}—{{end}}</td><td>{{if and (eq .Status "active") .Machine}}<details class="revoke-details"><summary>换绑机器码</summary><form method="post" action="/admin/rebind"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="code" value="{{.Code}}"><input type="hidden" name="old_machine" value="{{.Machine}}"><input name="new_machine" required pattern="[0-9a-fA-F]{32}" maxlength="32" placeholder="目标设备的 32 位机器码" aria-label="新机器码"><button type="submit">确认换绑</button></form></details>{{end}}{{if ne .Status "revoked"}}<details class="revoke-details"><summary>吊销</summary><form method="post" action="/admin/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="code" value="{{.Code}}"><p>确认吊销这张卡密？</p><button class="revoke" type="submit">确认吊销</button></form></details>{{else}}—{{end}}</td></tr>{{end}}
+          {{range .Rows}}<tr><td><div class="card-code"><code>{{.Code}}</code><button class="card-copy" type="button" data-code="{{.Code}}" aria-label="复制卡密 {{.Code}}">复制</button></div><span class="card-copy-status" role="status"></span></td><td>{{if eq .Plan "30d"}}30 天{{else if eq .Plan "365d"}}365 天{{else}}永久{{end}}</td><td><span class="badge {{.Status}}">{{if eq .Status "unused"}}未使用{{else if eq .Status "active"}}已激活{{else if eq .Status "expired"}}已过期{{else}}已吊销{{end}}</span></td><td><form method="post" action="/admin/builtin-ai"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="code" value="{{.Code}}"><input type="hidden" name="enabled" value="{{if .BuiltinAI}}false{{else}}true{{end}}"><span class="badge {{if .BuiltinAI}}active{{else}}unused{{end}}">{{if .BuiltinAI}}已开通{{else}}未开通{{end}}</span><button type="submit" class="revoke" style="color:var(--blue)">{{if .BuiltinAI}}关闭{{else}}开通{{end}}</button></form></td><td>{{.Created}}</td><td>{{.Expires}}</td><td class="machine" title="{{.Machine}}">{{if .Machine}}<button class="machine-copy" type="button" data-machine="{{.Machine}}" aria-label="复制机器码 {{.Machine}}" title="点击复制 {{.Machine}}" onclick="copyMachineCode(this)"><code>{{.Machine}}</code></button><span class="machine-copy-status" role="status"></span>{{else}}—{{end}}</td><td class="note" title="{{.Note}}">{{if .Note}}{{.Note}}{{else}}—{{end}}</td><td><div class="row-actions">{{if and (eq .Status "active") .Machine}}<button type="button" class="row-action rebind-trigger" data-code="{{.Code}}" data-machine="{{.Machine}}" aria-haspopup="dialog">换绑机器码</button>{{end}}{{if ne .Status "revoked"}}<button type="button" class="row-action danger revoke-trigger" data-code="{{.Code}}" aria-haspopup="dialog">吊销</button>{{else}}—{{end}}</div></td></tr>{{end}}
         </tbody></table>{{if not .Rows}}<div class="empty">暂无符合条件的卡密</div>{{end}}</div>
         <div class="pager"><span>第 {{.Page}} 页</span><span>{{if .Prev}}<a href="{{.Prev}}">上一页</a>{{end}}{{if .Next}}<a href="{{.Next}}">下一页</a>{{end}}</span></div>
       </section>
     </div>
   </main>
 </div>
+
+<dialog class="card-dialog" id="rebind-dialog" aria-labelledby="rebind-title" aria-describedby="rebind-intro">
+  <form class="dialog-form" id="rebind-form" method="post" action="/admin/rebind" novalidate>
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="code" id="rebind-code"><input type="hidden" name="old_machine" id="rebind-old-machine">
+    <div class="dialog-heading"><h2 id="rebind-title">换绑机器码</h2><button type="button" class="dialog-close" data-close-dialog aria-label="关闭换绑弹窗">×</button></div>
+    <p class="dialog-intro" id="rebind-intro">将卡密绑定到新的设备，原有效期和内置 AI 权限保持不变。</p>
+    <dl class="dialog-context"><dt>当前卡密</dt><dd><code id="rebind-card-label"></code></dd><dt>当前机器码</dt><dd><code id="rebind-machine-label"></code></dd></dl>
+    <div class="dialog-field"><label for="rebind-new-machine">新机器码</label><input id="rebind-new-machine" name="new_machine" required maxlength="32" pattern="[0-9a-fA-F]{32}" placeholder="粘贴 32 位机器码" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="rebind-help rebind-error"><div class="dialog-hint"><span id="rebind-help">请从目标设备的激活界面复制。</span><span id="rebind-count">0 / 32 位</span></div><p id="rebind-error" class="dialog-error" role="alert" hidden></p></div>
+    <div class="dialog-actions"><button type="button" class="dialog-secondary" data-close-dialog>取消</button><button type="submit" class="dialog-primary" id="rebind-submit" disabled>确认换绑</button></div>
+  </form>
+</dialog>
+<dialog class="card-dialog" id="revoke-dialog" aria-labelledby="revoke-title" aria-describedby="revoke-intro">
+  <form class="dialog-form" id="revoke-form" method="post" action="/admin/revoke">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="code" id="revoke-code">
+    <div class="dialog-heading"><h2 id="revoke-title">确认吊销这张卡密？</h2><button type="button" class="dialog-close" data-close-dialog aria-label="关闭吊销弹窗">×</button></div>
+    <p class="dialog-intro" id="revoke-intro">吊销后卡密将无法继续使用，客户端下次联网校验时生效。</p>
+    <dl class="dialog-context"><dt>目标卡密</dt><dd><code id="revoke-card-label"></code></dd></dl>
+    <div class="dialog-actions"><button type="button" class="dialog-secondary" data-close-dialog>取消</button><button type="submit" class="dialog-danger">确认吊销</button></div>
+  </form>
+</dialog>
 <script>
-async function copyMachineCode(button) {
-  const status = button.nextElementSibling;
-  status.textContent = "";
-  try {
-    await navigator.clipboard.writeText(button.dataset.machine);
-    status.textContent = "已复制";
-  } catch {
-    status.textContent = "复制失败，请检查剪贴板权限";
+async function writeClipboard(text) {
+  if(navigator.clipboard && window.isSecureContext){
+    try {await navigator.clipboard.writeText(text);return;} catch {}
   }
+  const focused=document.activeElement;
+  const field=document.createElement('textarea');
+  field.value=text;field.setAttribute('readonly','');field.style.position='fixed';field.style.opacity='0';
+  document.body.appendChild(field);field.select();field.setSelectionRange(0,text.length);
+  try {if(!document.execCommand('copy'))throw new Error('copy');} finally {field.remove();focused?.focus();}
 }
+async function copyMachineCode(button) {
+  const status=button.nextElementSibling;
+  try {await writeClipboard(button.dataset.machine);status.textContent='已复制';}
+  catch {status.textContent='复制失败，请手动复制机器码';}
+}
+for(const button of document.querySelectorAll('.card-copy'))button.addEventListener('click',async()=>{
+  const status=button.closest('td').querySelector('.card-copy-status');
+  status.textContent='';
+  try {await writeClipboard(button.dataset.code);button.textContent='已复制';status.classList.add('copy-success');status.textContent='卡密已复制';setTimeout(()=>button.textContent='复制',1800);}
+  catch {status.classList.remove('copy-success');status.textContent='复制失败，请手动选择卡密复制';}
+});
+const modalOrigins=new WeakMap();
+for(const dialog of document.querySelectorAll('.card-dialog')){
+  for(const button of dialog.querySelectorAll('[data-close-dialog]'))button.addEventListener('click',()=>dialog.close());
+  dialog.addEventListener('close',()=>modalOrigins.get(dialog)?.focus());
+  dialog.addEventListener('cancel',event=>{if(dialog.dataset.submitting==='true')event.preventDefault();});
+  dialog.addEventListener('click',event=>{
+    if(event.target!==dialog||dialog.dataset.submitting==='true')return;
+    const r=dialog.getBoundingClientRect();
+    if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();
+  });
+}
+function openModal(dialog,button){
+  dialog.dataset.submitting='false';
+  for(const close of dialog.querySelectorAll('[data-close-dialog]'))close.disabled=false;
+  modalOrigins.set(dialog,button);dialog.showModal();
+}
+function lockSubmission(dialog,button,label){
+  dialog.dataset.submitting='true';button.disabled=true;button.textContent=label;
+  for(const close of dialog.querySelectorAll('[data-close-dialog]'))close.disabled=true;
+}
+const rebindDialog=document.getElementById('rebind-dialog');
+const rebindForm=document.getElementById('rebind-form');
+const newMachine=document.getElementById('rebind-new-machine');
+const rebindSubmit=document.getElementById('rebind-submit');
+const rebindError=document.getElementById('rebind-error');
+function validateMachine(showError=false){
+  const value=newMachine.value.trim();
+  const valid=/^[0-9a-fA-F]{32}$/.test(value);
+  const same=valid&&value.toLowerCase()===document.getElementById('rebind-old-machine').value.toLowerCase();
+  const message=same?'新机器码与当前机器码相同，请更换。':(!valid?'请输入 32 位十六进制机器码（0–9、a–f）。':'');
+  document.getElementById('rebind-count').textContent=value.length+' / 32 位';
+  rebindSubmit.disabled=!valid||same;
+  rebindError.hidden=!showError||!message;rebindError.textContent=showError?message:'';
+  newMachine.setAttribute('aria-invalid',String(showError&&!!message));
+  return valid&&!same;
+}
+for(const button of document.querySelectorAll('.rebind-trigger'))button.addEventListener('click',()=>{
+  rebindForm.reset();
+  document.getElementById('rebind-code').value=button.dataset.code;
+  document.getElementById('rebind-old-machine').value=button.dataset.machine;
+  document.getElementById('rebind-card-label').textContent=button.dataset.code;
+  document.getElementById('rebind-machine-label').textContent=button.dataset.machine;
+  rebindSubmit.textContent='确认换绑';validateMachine(false);
+  openModal(rebindDialog,button);newMachine.focus();
+});
+newMachine.addEventListener('input',()=>validateMachine(newMachine.value.trim().length>=32||/[^0-9a-fA-F]/.test(newMachine.value.trim())));
+newMachine.addEventListener('blur',()=>validateMachine(newMachine.value.trim().length>0));
+newMachine.addEventListener('paste',event=>{
+  const value=event.clipboardData.getData('text').trim();
+  if(/^[0-9a-fA-F]{32}$/.test(value)){event.preventDefault();newMachine.value=value.toLowerCase();validateMachine(true);}
+});
+rebindForm.addEventListener('submit',event=>{
+  if(rebindDialog.dataset.submitting==='true'){event.preventDefault();return;}
+  if(!validateMachine(true)){event.preventDefault();newMachine.focus();return;}
+  newMachine.value=newMachine.value.trim().toLowerCase();lockSubmission(rebindDialog,rebindSubmit,'正在换绑…');
+});
+const revokeDialog=document.getElementById('revoke-dialog');
+const revokeForm=document.getElementById('revoke-form');
+for(const button of document.querySelectorAll('.revoke-trigger'))button.addEventListener('click',()=>{
+  revokeForm.reset();document.getElementById('revoke-code').value=button.dataset.code;
+  document.getElementById('revoke-card-label').textContent=button.dataset.code;
+  const submit=revokeForm.querySelector('[type=submit]');submit.disabled=false;submit.textContent='确认吊销';
+  openModal(revokeDialog,button);revokeForm.querySelector('.dialog-secondary').focus();
+});
+revokeForm.addEventListener('submit',event=>{
+  if(revokeDialog.dataset.submitting==='true'){event.preventDefault();return;}
+  lockSubmission(revokeDialog,revokeForm.querySelector('[type=submit]'),'正在吊销…');
+});
 </script>
 </body>
 </html>
