@@ -252,3 +252,54 @@ func TestBuiltinAIPermissionIsCheckedLiveForAllCapabilities(t *testing.T) {
 		t.Fatal("same activation token must work after permission restored", w.Code)
 	}
 }
+
+func TestMiniMaxRegionRoutesEveryCapability(t *testing.T) {
+	for _, region := range []string{"", "cn", "global"} {
+		for _, kind := range []string{"text", "image", "vision"} {
+			t.Run(region+"/"+kind, func(t *testing.T) {
+				s, token, machine := aiFixture(t)
+				c, _ := aiconfig.Load(s.AIConfigPath)
+				c.MiniMaxRegion = region
+				c.ProviderKeys = map[string]string{"minimax": "regional-secret"}
+				c.Text = aiconfig.Model{Enabled: true, Provider: "minimax", Model: "MiniMax-M3"}
+				c.Image = aiconfig.Model{Enabled: true, Provider: "minimax", Model: "image-01"}
+				c.Vision = aiconfig.Model{Enabled: true, Provider: "minimax", Model: "MiniMax-M3"}
+				if err := aiconfig.Save(s.AIConfigPath, c); err != nil {
+					t.Fatal(err)
+				}
+				old := aiHTTP
+				defer func() { aiHTTP = old }()
+				called := false
+				aiHTTP = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					called = true
+					host := "api.minimax.cn"
+					path := "/v1/chat/completions"
+					if region == "global" {
+						host = "api.minimax.io"
+					}
+					if kind == "image" {
+						path = "/v1/image_generation"
+					}
+					if r.URL.Host != host || r.URL.Path != path || r.Header.Get("Authorization") != "Bearer regional-secret" {
+						t.Fatal("wrong regional upstream", r.URL)
+					}
+					result := `{"choices":[{"message":{"content":"OK"}}]}`
+					if kind == "image" {
+						result = `{"data":{"image_base64":["aW1hZ2U="]},"base_resp":{"status_code":0}}`
+					}
+					return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(result))}, nil
+				})}
+				q := aiRequest{Token: token, MachineID: machine, Kind: kind, Prompt: "test"}
+				if kind == "vision" {
+					q.Images = []string{"data:image/jpeg;base64,aW1hZ2U="}
+				}
+				raw, _ := json.Marshal(q)
+				w := httptest.NewRecorder()
+				s.AIGenerate(w, httptest.NewRequest("POST", "/api/ai/generate", strings.NewReader(string(raw))))
+				if w.Code != 200 || !called || strings.Contains(w.Body.String(), "regional-secret") {
+					t.Fatal(w.Code, w.Body.String())
+				}
+			})
+		}
+	}
+}

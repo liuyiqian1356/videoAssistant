@@ -38,6 +38,19 @@ func (a *app) aiModels(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "无法读取 AI 配置", 500)
 		return
 	}
+	if provider == "minimax" {
+		region := c.EffectiveMiniMaxRegion()
+		if r.PostForm.Has("minimax_region") {
+			region = strings.TrimSpace(r.PostForm.Get("minimax_region"))
+		}
+		if region != "cn" && region != "global" {
+			http.Error(w, "MiniMax 接口区域无效", 400)
+			return
+		}
+		regionConfig := c
+		regionConfig.MiniMaxRegion = region
+		base = regionConfig.MiniMaxBaseURL()
+	}
 	key := strings.TrimSpace(r.FormValue("key"))
 	if key == "" {
 		m := c.Text

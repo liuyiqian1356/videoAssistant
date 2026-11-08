@@ -129,7 +129,7 @@ func (s *Server) AIGenerate(w http.ResponseWriter, r *http.Request) {
 	case "openai":
 		endpoint = "https://api.openai.com/v1"
 	case "minimax":
-		endpoint = "https://api.minimax.cn/v1"
+		endpoint = c.MiniMaxBaseURL()
 	}
 	var body map[string]any
 	if q.Kind != "image" {

@@ -7,9 +7,9 @@ import (
 )
 
 type providerView struct {
-	ID, Name string
-	HasKey   bool
-	Models   []providerModelView
+	ID, Name, Region string
+	HasKey           bool
+	Models           []providerModelView
 }
 type providerModelView struct {
 	Kind, Label, Selected string
@@ -48,7 +48,7 @@ func providerViews(c aiconfig.Config) []providerView {
 	views := []providerView{}
 	labels := map[string]string{"text": "文字模型 ID", "image": "海报模型 ID", "vision": "分镜视觉模型 ID"}
 	for _, p := range providerNames {
-		view := providerView{ID: p.ID, Name: p.Name, HasKey: c.ProviderKeys[p.ID] != ""}
+		view := providerView{ID: p.ID, Name: p.Name, Region: c.EffectiveMiniMaxRegion(), HasKey: c.ProviderKeys[p.ID] != ""}
 		for _, m := range []aiconfig.Model{c.Text, c.Image, c.Vision} {
 			if m.Provider == p.ID && m.APIKey != "" {
 				view.HasKey = true

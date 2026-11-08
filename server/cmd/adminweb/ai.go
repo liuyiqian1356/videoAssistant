@@ -35,7 +35,10 @@ func (a *app) ai(w http.ResponseWriter, r *http.Request) {
 	v := aiView{CSRF: a.csrf, Catalog: template.JS(catalogBytes)}
 	status := 200
 	if r.Method == http.MethodPost {
-		next := aiconfig.Config{ProviderKeys: make(map[string]string), ProviderModels: c.ProviderModels}
+		next := aiconfig.Config{MiniMaxRegion: c.MiniMaxRegion, ProviderKeys: make(map[string]string), ProviderModels: c.ProviderModels}
+		if r.PostForm.Has("minimax_region") {
+			next.MiniMaxRegion = strings.TrimSpace(r.PostForm.Get("minimax_region"))
+		}
 		for provider, key := range c.ProviderKeys {
 			next.ProviderKeys[provider] = key
 		}

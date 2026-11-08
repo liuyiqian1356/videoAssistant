@@ -126,3 +126,35 @@ func TestProviderLayoutPreservesLegacyKey(t *testing.T) {
 		t.Fatal("provider key not cleared")
 	}
 }
+
+func TestMiniMaxRegionFormPreservesCredentialsAndLegacyPosts(t *testing.T) {
+	a := &app{csrf: "csrf", aiPath: filepath.Join(t.TempDir(), "ai.json")}
+	initial := aiconfig.Config{Text: aiconfig.Model{Provider: "deepseek"}, Image: aiconfig.Model{Provider: "volcengine"}, Vision: aiconfig.Model{Provider: "volcengine"}, ProviderKeys: map[string]string{"minimax": "private-regional-key"}}
+	if err := aiconfig.Save(a.aiPath, initial); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"csrf": {"csrf"}, "layout_version": {"2"}, "text_provider": {"deepseek"}, "image_provider": {"volcengine"}, "vision_provider": {"volcengine"}, "minimax_region": {"global"}}
+	w := httptest.NewRecorder()
+	a.ai(w, postForm("/admin/ai", form))
+	c, _ := aiconfig.Load(a.aiPath)
+	if w.Code != 200 || c.MiniMaxRegion != "global" || c.ProviderKeys["minimax"] != "private-regional-key" || strings.Contains(w.Body.String(), "private-regional-key") {
+		t.Fatal("save lost region/key or leaked key")
+	}
+	if !strings.Contains(w.Body.String(), `value="global" selected`) {
+		t.Fatal("region dropdown did not retain selection")
+	}
+	form.Del("minimax_region")
+	w = httptest.NewRecorder()
+	a.ai(w, postForm("/admin/ai", form))
+	c, _ = aiconfig.Load(a.aiPath)
+	if w.Code != 200 || c.MiniMaxRegion != "global" {
+		t.Fatal("legacy post reset region")
+	}
+	form.Set("minimax_region", "https://evil.example")
+	w = httptest.NewRecorder()
+	a.ai(w, postForm("/admin/ai", form))
+	c, _ = aiconfig.Load(a.aiPath)
+	if w.Code != 400 || c.MiniMaxRegion != "global" || c.ProviderKeys["minimax"] != "private-regional-key" {
+		t.Fatal("invalid region overwrote config")
+	}
+}

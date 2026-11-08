@@ -17,6 +17,7 @@ type Model struct {
 	APIKey   string `json:"api_key,omitempty"`
 }
 type Config struct {
+	MiniMaxRegion  string                       `json:"minimax_region,omitempty"`
 	Text           Model                        `json:"text"`
 	Image          Model                        `json:"image"`
 	Vision         Model                        `json:"vision"`
@@ -49,6 +50,9 @@ func Load(path string) (Config, error) {
 	return c, err
 }
 func Validate(c Config) error {
+	if c.MiniMaxRegion != "" && c.MiniMaxRegion != "cn" && c.MiniMaxRegion != "global" {
+		return errors.New("MiniMax 接口区域请选择国内站或国际站")
+	}
 	for provider, models := range c.ProviderModels {
 		if provider != "openai" && provider != "minimax" && provider != "deepseek" && provider != "volcengine" {
 			return errors.New("不支持的模型服务商")
@@ -132,4 +136,18 @@ func Save(path string, c Config) error {
 }
 func Public(m Model) map[string]any {
 	return map[string]any{"enabled": m.Enabled && m.Model != "" && m.APIKey != "", "provider": m.Provider, "model": m.Model}
+}
+
+// Legacy configurations keep their original mainland endpoint.
+func (c Config) EffectiveMiniMaxRegion() string {
+	if c.MiniMaxRegion == "" {
+		return "cn"
+	}
+	return c.MiniMaxRegion
+}
+func (c Config) MiniMaxBaseURL() string {
+	if c.MiniMaxRegion == "global" {
+		return "https://api.minimax.io/v1"
+	}
+	return "https://api.minimax.cn/v1"
 }
