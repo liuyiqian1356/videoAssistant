@@ -1,0 +1,2 @@
+# Neural weights must remain byte-identical on macOS and Windows checkouts.
+*.onnx binary

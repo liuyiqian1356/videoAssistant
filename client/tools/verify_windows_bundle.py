@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 import json
+import hashlib
 import subprocess
 import tempfile
 from pathlib import Path
@@ -30,6 +31,9 @@ def main() -> int:
 
     required = {
         "server_url.txt": find_entry("server_url.txt"),
+        "Poster person segmentation": find_entry("human_segmentation_pphumanseg_2023mar.onnx", "models"),
+        "Poster segmentation license": find_entry("LICENSE-PPHumanSeg", "models"),
+        "Face detector fallback": find_entry("haarcascade_frontalface_default.xml"),
         "ffmpeg/ffmpeg.exe": find_entry("ffmpeg.exe", "ffmpeg"),
         "ffmpeg/ffprobe.exe": find_entry("ffprobe.exe", "ffmpeg"),
         "THIRD_PARTY_NOTICES.txt": find_entry("third_party_notices.txt", "licenses"),
@@ -44,6 +48,11 @@ def main() -> int:
     if missing:
         print("Missing bundled resources: " + ", ".join(missing), file=sys.stderr)
         print("Archive entries: " + ", ".join(entries[:80]), file=sys.stderr)
+        return 1
+
+    model_sha = hashlib.sha256(reader.extract(required["Poster person segmentation"])).hexdigest()
+    if model_sha != "552d8a984054e59b5d773d24b9b12022b22046ceb2bbc4c9aaeaceb36a9ddf24":
+        print("Bundled poster segmentation model SHA-256 mismatch", file=sys.stderr)
         return 1
 
     server_url = reader.extract(required["server_url.txt"]).decode("utf-8-sig").strip()
