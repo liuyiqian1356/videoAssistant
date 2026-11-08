@@ -191,4 +191,5 @@ class ModelIdentifierTests(unittest.TestCase):
         self.assertNotIn('豆包',choices);self.assertIn('doubao-seedream-4-0-250828',choices)
         with self.assertRaises(ProviderError):validate_model_identifier('volcengine','豆包')
         validate_model_identifier('volcengine','ep-20261108-abc')
+        self.assertTrue(model_catalog.merge_choices('volcengine','image',[],'custom-model',base_url='https://['))
         self.assertIn('豆包',model_catalog.merge_choices('volcengine','image',[],'豆包',base_url='https://gateway.example/v1'))

@@ -102,7 +102,10 @@ def model_choices(models, kind):
 
 def valid_model_identifier(provider, model, base_url=""):
     """Ark display names are not Model IDs; custom proxy IDs remain supported."""
-    host = urllib.parse.urlsplit(base_url or PROVIDER_BASE_URLS.get(provider, "")).hostname or ""
+    try:
+        host = urllib.parse.urlsplit(base_url or PROVIDER_BASE_URLS.get(provider, "")).hostname or ""
+    except ValueError:
+        host = ""  # Keep the configuration form usable; URL validation reports this separately.
     if provider == "volcengine" and host.startswith("ark.") and host.endswith(".volces.com"):
         return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", model))
     return bool(model and not any(c in model for c in "\r\n"))
