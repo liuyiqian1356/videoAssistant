@@ -33,7 +33,6 @@ def main() -> int:
         "server_url.txt": find_entry("server_url.txt"),
         "Poster person segmentation": find_entry("human_segmentation_pphumanseg_2023mar.onnx", "models"),
         "Poster segmentation license": find_entry("LICENSE-PPHumanSeg", "models"),
-        "Face detector fallback": find_entry("haarcascade_frontalface_default.xml"),
         "ffmpeg/ffmpeg.exe": find_entry("ffmpeg.exe", "ffmpeg"),
         "ffmpeg/ffprobe.exe": find_entry("ffprobe.exe", "ffmpeg"),
         "THIRD_PARTY_NOTICES.txt": find_entry("third_party_notices.txt", "licenses"),
@@ -50,6 +49,8 @@ def main() -> int:
         print("Archive entries: " + ", ".join(entries[:80]), file=sys.stderr)
         return 1
 
+    # Haar cascades are optional in headless OpenCV distributions. The
+    # required person segmentation model plus built-in HOG provide detection.
     model_sha = hashlib.sha256(reader.extract(required["Poster person segmentation"])).hexdigest()
     if model_sha != "552d8a984054e59b5d773d24b9b12022b22046ceb2bbc4c9aaeaceb36a9ddf24":
         print("Bundled poster segmentation model SHA-256 mismatch", file=sys.stderr)
