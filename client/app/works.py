@@ -32,6 +32,7 @@ from .dedup.processor import (DEEP as MODE_DEEP_DEDUP, NORMAL as MODE_NORMAL,
                               ProcessingCancelled, VideoSettings, process_video)
 from .media_tools import executable
 from .video_slicer import DEFAULT_SLICE_SECONDS, slice_video
+from .video_merge import prepare_episode_groups
 from .storyboard import package_assets, workbench
 from .storyboard.ffmpeg_tools import cut_clip, probe_duration_seconds
 from .storyboard.export import export_docx as export_analysis_docx
@@ -79,6 +80,7 @@ class WorkRequest:
     video_settings: VideoSettings | None = None
     deliver_editor_capture: bool = False
     generated_synopsis: str = ""
+    merge_episodes: int = 1
 
 
 def list_videos(folder: Path) -> list[Path]:
@@ -120,7 +122,11 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
     per-deliverable failures -- they're logged and counted instead, so one
     bad episode doesn't abort the whole work."""
     videos = list_videos(req.input_dir)
-    if req.mode in VIDEO_MODES and videos:
+    if (not isinstance(req.merge_episodes, int) or isinstance(req.merge_episodes, bool)
+            or req.merge_episodes < 1 or req.merge_episodes > 99):
+        log("main", "合并集数设置无效，请选择 1～99 集。")
+        return 0, len(videos)
+    if req.mode in VIDEO_MODES and videos and not req.generated_synopsis:
         progress("正在分析内容并生成新剧名", None)
         log("main", f"《{req.title}》：开始根据内容生成新剧名和简介")
         try:
@@ -162,6 +168,17 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
             executable("ffprobe")
         except FileNotFoundError as exc:
             log("main", f"错误：{exc}")
+            return 0, len(videos)
+
+    if req.mode in VIDEO_MODES and req.merge_episodes > 1:
+        try:
+            videos = prepare_episode_groups(videos, out_dir, req.merge_episodes, journal, log,
+                                            should_stop, progress)
+        except ProcessingCancelled:
+            log("main", "已停止；已合并的临时集会保留供继续使用")
+            return 0, 0
+        except Exception:
+            log("main", "集数组合未完成，修复合并步骤后会继续后续处理")
             return 0, len(videos)
 
     if req.mode in VIDEO_MODES:
@@ -236,15 +253,15 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
         if (req.deliver_clips or req.deliver_editor_capture) and not should_stop():
             if req.deliver_editor_capture:
                 journal.record(f"editor:{index}", "editor", f"第{index}集剪辑器截图", number=index, video=path, error="等待切片和剪辑器截图")
-            workspace = (nullcontext(out_dir / "切片") if req.deliver_clips
+            workspace = (nullcontext(out_dir / "素材") if req.deliver_clips
                          else tempfile.TemporaryDirectory(prefix="editor-clips-"))
             try:
                 with workspace as clips_root:
-                    progress(f"第 {index}/{len(videos)} 集 · 固定时长切片", None)
-                    pieces = journal.call(f"slices:{index}", "slices", f"第{index}集切片",
-                        lambda: slice_video(path, Path(clips_root), DEFAULT_SLICE_SECONDS, prefix=stem, category="切片", should_stop=should_stop),
+                    progress(f"第 {index}/{len(videos)} 集 · 生成固定时长素材", None)
+                    pieces = journal.call(f"slices:{index}", "slices", f"第{index}集固定时长素材",
+                        lambda: slice_video(path, Path(clips_root), DEFAULT_SLICE_SECONDS, prefix=stem, category="素材", should_stop=should_stop),
                         number=index, video=path)
-                    journal.record(f"slices:{index}", "slices", f"第{index}集切片", number=index, video=path, pieces=pieces)
+                    journal.record(f"slices:{index}", "slices", f"第{index}集固定时长素材", number=index, video=path, pieces=pieces)
                     log("delivery", f"{stem}：已按 {DEFAULT_SLICE_SECONDS} 秒切出 {len(pieces)} 段素材")
                     if req.deliver_editor_capture and not should_stop():
                         from .fablecut_capture import capture_episode
@@ -256,10 +273,10 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
                             number=index, video=path, pieces=pieces):
                             log("delivery", f"剪辑器截图已生成：{target}")
             except ProcessingCancelled:
-                log("delivery", f"{stem}：切片已停止")
+                log("delivery", f"{stem}：素材生成已停止")
                 break
             except Exception as exc:
-                log("delivery", f"{stem}：切片或剪辑器截图失败 — {exc}")
+                log("delivery", f"{stem}：素材或剪辑器截图失败 — {exc}")
     return ok, failed
 
 
@@ -276,7 +293,9 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
     episode_count = str(len(videos))
     if (video_mode or req.deliver_poster) and not should_stop():
         try:
-            synopsis, episode_count = package_assets.export_metadata(req.input_dir, out_dir, req.title, videos, synopsis=req.generated_synopsis)
+            synopsis, episode_count = package_assets.export_metadata(
+                req.input_dir, out_dir, req.title, videos, synopsis=req.generated_synopsis,
+                episode_count=len(videos) if video_mode and req.merge_episodes > 1 else None)
             log("delivery", "作品资料已整理：简介.txt、集数.txt")
         except (OSError, UnicodeError) as exc:
             journal.record("metadata", "metadata", "作品资料", error=str(exc))

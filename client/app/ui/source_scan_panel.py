@@ -168,4 +168,4 @@ class SourceScanPanel(ttk.Frame):
         if not output:
             messagebox.showwarning("提示", "请先填写输出目录")
             return
-        self.on_slice(selected, Path(output) / "切片输出")
+        self.on_slice(selected, Path(output) / "素材")

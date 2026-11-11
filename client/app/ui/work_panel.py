@@ -45,6 +45,8 @@ class WorkPanel(ttk.Frame):
         self.poster_var = tk.BooleanVar(value=True)
         self.engineering_var = tk.BooleanVar(value=True)
         self.editor_capture_var = tk.BooleanVar(value=True)
+        self.merge_episodes_var = tk.BooleanVar(value=False)
+        self.merge_group_size_var = tk.StringVar(value="2")
         self.cost_template_var = tk.StringVar(value="")
         self.mode_hint_var = tk.StringVar()
         self.video_settings = settings_store.load()
@@ -74,6 +76,7 @@ class WorkPanel(ttk.Frame):
         self.task_var.trace_add("write", lambda *_: self._sync_task_type())
         self.mode_var.trace_add("write", lambda *_: self._sync_mode())
         self.cost_var.trace_add("write", lambda *_: self._sync_template_visibility())
+        self.merge_episodes_var.trace_add("write", lambda *_: self._sync_merge_controls())
 
         bar = ttk.Frame(self)
         bar.grid(row=3, column=0, sticky="ew", pady=(12, 0))
@@ -163,16 +166,25 @@ class WorkPanel(ttk.Frame):
             self._delivery_checks.append(check)
         self.slice_check = self._delivery_checks[2]
         self.editor_capture_check = self._delivery_checks[-1]
+        self.merge_frame = ttk.Frame(card, style="Card.TFrame")
+        self.merge_frame.grid(row=11, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(self.merge_frame, text="合并集数", variable=self.merge_episodes_var,
+                        style="Card.TCheckbutton").pack(side="left")
+        ttk.Label(self.merge_frame, text="每组", style="Card.TLabel").pack(side="left", padx=(8, 3))
+        self.merge_group_box = ttk.Spinbox(self.merge_frame, from_=2, to=99, width=4,
+                                           textvariable=self.merge_group_size_var, state="readonly")
+        self.merge_group_box.pack(side="left")
+        ttk.Label(self.merge_frame, text="集合成 1 集", style="Card.TLabel").pack(side="left", padx=(4, 0))
         self.cost_template_label = ttk.Label(card, text="成本配置报告模板（可选）", style="Muted.TLabel")
-        self.cost_template_label.grid(row=11, column=0, columnspan=2, sticky="w", pady=(8, 2))
+        self.cost_template_label.grid(row=12, column=0, columnspan=2, sticky="w", pady=(8, 2))
         template_row = ttk.Frame(card, style="Card.TFrame")
         self.cost_template_row = template_row
-        template_row.grid(row=12, column=0, columnspan=2, sticky="ew")
+        template_row.grid(row=13, column=0, columnspan=2, sticky="ew")
         template_row.grid_columnconfigure(0, weight=1)
         ttk.Entry(template_row, textvariable=self.cost_template_var, state="readonly").grid(row=0, column=0, sticky="ew")
         ttk.Button(template_row, text="上传模板…", command=self.choose_cost_template).grid(row=0, column=1, padx=(6, 0))
         hint = ttk.Label(card, textvariable=self.mode_hint_var, style="Muted.TLabel", wraplength=340)
-        hint.grid(row=13, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        hint.grid(row=14, column=0, columnspan=2, sticky="w", pady=(8, 0))
         full_label_width = max(check.winfo_reqwidth() for check in self._delivery_checks)
 
         def fit_labels(width):
@@ -187,7 +199,7 @@ class WorkPanel(ttk.Frame):
         card.bind("<Configure>", lambda event: fit_labels(event.width))
         self.task_var.trace_add("write", lambda *_: fit_labels(card.winfo_width()))
         self.video_settings_btn = ttk.Button(card, text="视频处理设置…", command=self.edit_video_settings)
-        self.video_settings_btn.grid(row=14, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.video_settings_btn.grid(row=15, column=0, columnspan=2, sticky="w", pady=(8, 0))
         return card
 
     def _sync_task_type(self):
@@ -207,16 +219,25 @@ class WorkPanel(ttk.Frame):
         for widget in (self.delivery_separator, self.delivery_label, *self._delivery_checks[:-1]):
             widget.grid() if show_delivery else widget.grid_remove()
         self.editor_capture_check.grid() if video_mode else self.editor_capture_check.grid_remove()
+        self._sync_merge_controls()
         self._sync_template_visibility()
         for widget in (self.model_label, self.model_box):
             widget.grid() if mode == works.MODE_WITH_TRANSCRIPT else widget.grid_remove()
         self.video_settings_btn.grid() if video_mode else self.video_settings_btn.grid_remove()
         if video_mode:
-            self.mode_hint_var.set("输出前由文字模型根据内容生成新剧名与简介；切片按 10 秒分段，截图保存到“工程图输出”。")
+            self.mode_hint_var.set("输出前会生成剧名和简介；固定时长素材按 10 秒分段。合并集数会统一转码，视频及交付按新集号生成。")
         elif mode == works.MODE_DUPLICATE_SCAN:
             self.mode_hint_var.set("报告区分文件完全相同与画面相似；画面相似不代表文件完全相同，源文件保留。")
         else:
             self.mode_hint_var.set("按勾选项生成分析与交付文件。")
+
+    def _sync_merge_controls(self):
+        show = self.task_var.get() == works.TASK_VIDEO and self.mode_var.get() in VIDEO_MODES
+        if show:
+            self.merge_frame.grid()
+        else:
+            self.merge_frame.grid_remove()
+        self.merge_group_box.configure(state="readonly" if show and self.merge_episodes_var.get() else "disabled")
 
     def edit_video_settings(self):
         mode = self.mode_var.get()
@@ -333,6 +354,14 @@ class WorkPanel(ttk.Frame):
             messagebox.showwarning("提示", "请至少勾选一项交付内容")
             return
 
+        try:
+            merge_count = int(self.merge_group_size_var.get()) if self.merge_episodes_var.get() else 1
+            if merge_count != 1 and not 2 <= merge_count <= 99:
+                raise ValueError()
+        except (ValueError, tk.TclError):
+            messagebox.showwarning("提示", "每组合并集数需在 2～99 之间")
+            return
+
         if self.batch:
             folders = self.selected_folders if self.selected_root == Path(in_dir) and self.selected_folders is not None else works.find_works(Path(in_dir))
             if not folders:
@@ -357,6 +386,7 @@ class WorkPanel(ttk.Frame):
                 deliver_editor_capture=self.editor_capture_var.get(),
                 cost_template_path=Path(self.cost_template_var.get()) if self.cost_template_var.get() else None,
                 video_settings=self.video_settings.get(self.mode_var.get()),
+                merge_episodes=merge_count,
             )
             for p, t in jobs
         ]

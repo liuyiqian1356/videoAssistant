@@ -137,8 +137,10 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
     req = works.WorkRequest(**data)
     out = journal.path.parent
     videos = works.list_videos(req.input_dir)
-    priority = {"video": 0, "analysis": 1, "slices": 2, "editor": 3, "report": 5, "engineering": 6, "index": 7}
+    priority = {"merge": -1, "video": 0, "analysis": 1, "slices": 2, "editor": 3, "report": 5, "engineering": 6, "index": 7}
     snapshot = sorted(journal.failures, key=lambda item: priority.get(item[1]["kind"], 4))
+    if not any(step["kind"] == "merge" for _, step in snapshot) and req.merge_episodes > 1:
+        videos = works.prepare_episode_groups(videos, out, req.merge_episodes, journal, log, should_stop, progress)
     for index, (key, step) in enumerate(snapshot, 1):
         if should_stop(): break
         # Another repaired dependency may already have completed this step.
@@ -148,7 +150,11 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
         log("delivery", f"开始修复：{label}")
         try:
             kind = step["kind"]
-            if kind == "identity":
+            if kind == "merge":
+                works.run_work(req, log, should_stop, progress=progress)
+                if should_stop(): break
+                return len(Journal(journal.path).failures)
+            elif kind == "identity":
                 paths = []
                 works.run_work(req, log, should_stop, progress=progress, on_journal=paths.append)
                 if should_stop(): break
@@ -202,8 +208,8 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
                 stored_pieces = step.get("pieces") or journal.data["steps"].get(f"slices:{n}", {}).get("pieces", [])
                 pieces = [Path(p) for p in stored_pieces]
                 if not pieces or not all(p.is_file() for p in pieces):
-                    pieces = works.slice_video(video, out / ("切片" if req.deliver_clips else ".delivery-cache/editor-pieces"),
-                                               works.DEFAULT_SLICE_SECONDS, prefix=stem, category="切片",
+                    pieces = works.slice_video(video, out / ("素材" if req.deliver_clips else ".delivery-cache/editor-pieces"),
+                                               works.DEFAULT_SLICE_SECONDS, prefix=stem, category="素材",
                                                should_stop=should_stop, reuse_existing=True)
                 if kind == "editor":
                     from .fablecut_capture import capture_episode
@@ -213,7 +219,8 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
             elif kind == "sceneclip":
                 works.cut_clip(Path(step["video"]), Path(step["target"]), step["start"], step["end"])
             elif kind == "metadata":
-                package_assets.export_metadata(req.input_dir, out, req.title, videos, synopsis=req.generated_synopsis)
+                package_assets.export_metadata(req.input_dir, out, req.title, videos, synopsis=req.generated_synopsis,
+                    episode_count=len(videos) if req.mode in works.VIDEO_MODES and req.merge_episodes > 1 else None)
             elif kind == "cost":
                 if req.mode in works.VIDEO_MODES:
                     works.export_cost_png(req.input_dir, out, req.title, str(len(videos)),

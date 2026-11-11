@@ -1,6 +1,5 @@
 """Task-oriented entry point; all processing pages remain lazy-loaded."""
 from tkinter import ttk
-from ..branding import APP_NAME, APP_VERSION, DISCLAIMER
 from . import theme
 
 
@@ -36,4 +35,3 @@ class HomePage(ttk.Frame):
         ttk.Label(hint, text="交付小贴士", style="Section.TLabel").pack(anchor="w")
         ttk.Label(hint, text="• 视频与报告、海报、工程图可并行生成，按所需勾选即可。\n• 红色日志表示失败或不可用；处理结束后可点“修复”仅重试失败步骤。\n• 更换安装版本会保留机器码、激活状态与个人配置。", style="Muted.TLabel", justify="left", wraplength=740).pack(anchor="w", pady=(10, 0))
         self.rowconfigure(5, weight=1)
-        ttk.Label(self, text=f"{APP_NAME} {APP_VERSION}  ·  {DISCLAIMER}", foreground=theme.MUTED, font=theme.FONT_SMALL, wraplength=760).grid(row=6, sticky="w", pady=(16, 0))

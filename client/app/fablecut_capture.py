@@ -20,7 +20,7 @@ def capture_episode(pieces: list[Path], target: Path, title: str, should_stop) -
     if should_stop():
         return False
     if not pieces:
-        raise ValueError("没有可导入的切片素材")
+        raise ValueError("没有可导入的素材")
     result = subprocess.run(
         [executable("ffprobe"), "-v", "error", "-select_streams", "v:0",
          "-show_entries", "stream=avg_frame_rate", "-of", "json", str(pieces[0])],
@@ -36,7 +36,7 @@ def capture_episode(pieces: list[Path], target: Path, title: str, should_stop) -
         info = probe(piece)
         duration = info["duration"]
         media_id = f"segment-{number:03d}"
-        name = f"切片 {number:02d}"
+        name = f"素材 {number:02d}"
         media.append({
             "id": media_id, "name": f"{name}.mp4", "kind": "video", "src": f"/media/{media_id}.mp4",
             "duration": duration, "width": info["width"], "height": info["height"],

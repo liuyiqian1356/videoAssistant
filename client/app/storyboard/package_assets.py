@@ -38,13 +38,14 @@ def read_text(folder, name):
         return data.decode("gb18030").strip()
 
 
-def export_metadata(source, target, title, videos, *, synopsis=""):
+def export_metadata(source, target, title, videos, *, synopsis="", episode_count=None):
     synopsis = limit_synopsis(synopsis or read_text(source, "简介.txt"))
-    count = read_text(source, "集数.txt") or str(len(videos))
+    count = str(episode_count) if episode_count is not None else (read_text(source, "集数.txt") or str(len(videos)))
     fallback = f"《{title}》。本次交付包含 {len(videos)} 个源视频，剧情简介待补充。"
     for name, value in (("简介.txt", synopsis or fallback), ("集数.txt", count)):
         path = target / name
-        if not path.exists() or (source / name).is_file() or (name == "简介.txt" and synopsis):
+        if (not path.exists() or (source / name).is_file() or (name == "简介.txt" and synopsis)
+                or (name == "集数.txt" and episode_count is not None)):
             path.write_text(value + "\n", encoding="utf-8")
     return read_text(target, "简介.txt"), read_text(target, "集数.txt")
 

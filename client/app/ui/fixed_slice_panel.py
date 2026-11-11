@@ -21,7 +21,7 @@ class FixedSlicePanel(ttk.Frame):
         self.output_var = tk.StringVar()
         self.seconds_var = tk.StringVar(value="10")
         self.prefix_var = tk.StringVar(value="片段")
-        self.category_var = tk.StringVar(value="分镜")
+        self.category_var = tk.StringVar(value="素材")
         self.status_var = tk.StringVar(value="就绪")
         self.events: queue.Queue = queue.Queue()
         self.stop_event = threading.Event()
@@ -90,7 +90,7 @@ class FixedSlicePanel(ttk.Frame):
         if folder:
             self._add(Path(folder).rglob("*"))
             if not self.output_var.get():
-                self.output_var.set(str(Path(folder) / "切片输出"))
+                self.output_var.set(str(Path(folder) / "素材"))
 
     def clear_files(self):
         self.files.clear()
