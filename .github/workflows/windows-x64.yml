@@ -61,7 +61,10 @@ jobs:
           $version = "${{ steps.release.outputs.version }}"
           $tag = "v$version"
           $repo = $env:GITHUB_REPOSITORY
-          $exe = "dist/视频助手-$version.exe"
+          # GitHub's release URL handling dropped the leading CJK characters.
+          # Publish an ASCII-only filename so the asset URL stays downloadable.
+          $exe = "dist/videoAssistant-$version.exe"
+          Copy-Item -LiteralPath "dist/视频助手-$version.exe" -Destination $exe -Force
           $assets = @(
             $exe,
             "dist/THIRD_PARTY_NOTICES.txt",
