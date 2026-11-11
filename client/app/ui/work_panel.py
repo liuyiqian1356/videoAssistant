@@ -225,7 +225,7 @@ class WorkPanel(ttk.Frame):
             widget.grid() if mode == works.MODE_WITH_TRANSCRIPT else widget.grid_remove()
         self.video_settings_btn.grid() if video_mode else self.video_settings_btn.grid_remove()
         if video_mode:
-            self.mode_hint_var.set("输出前会生成剧名和简介；固定时长素材按 10 秒分段。合并集数会统一转码，视频及交付按新集号生成。")
+            self.mode_hint_var.set("输出前会生成剧名和简介；固定时长素材按 10 秒分段。合并后交付按新集号生成，并自动裁掉高置信度的重复片尾，兼容慢放速度差。")
         elif mode == works.MODE_DUPLICATE_SCAN:
             self.mode_hint_var.set("报告区分文件完全相同与画面相似；画面相似不代表文件完全相同，源文件保留。")
         else:

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>管理员登录 · LicenseMVP</title>
+  <style>
+    :root{color-scheme:light;--ink:#172437;--muted:#718096;--line:#dfe6ef;--blue:#2459d8;--red:#a92d3a}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:linear-gradient(145deg,#eef4ff,#f5f7fb 50%,#e8effc);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+    .card{width:min(420px,100%);padding:34px;border:1px solid #e1e8f1;border-radius:20px;background:#fff;box-shadow:0 22px 70px #263d6418}.brand{display:flex;align-items:center;gap:12px;font-size:19px;font-weight:750}.mark{display:grid;width:42px;height:42px;place-items:center;border-radius:13px;background:#2563eb;color:#fff}.subtitle{margin:8px 0 27px;color:var(--muted)}label{display:block;margin:16px 0 7px;font-weight:650}input{width:100%;height:47px;padding:11px 13px;border:1px solid #ced9e8;border-radius:10px;color:var(--ink);font:inherit;outline:none}input:focus{border-color:#7b9bef;box-shadow:0 0 0 3px #eaf0ff}.primary{width:100%;height:47px;margin-top:24px;border:0;border-radius:10px;background:var(--blue);color:white;font:inherit;font-weight:700;cursor:pointer}.primary:hover{background:#1e49b8}.alert{margin:0 0 16px;padding:11px 13px;border-radius:9px;background:#fff0f1;color:var(--red);font-size:13px}.foot{margin-top:23px;text-align:center;color:#8994a5;font-size:12px}
+    @media(max-width:480px){body{padding:14px}.card{padding:26px 22px;border-radius:16px}}
+  </style>
+</head>
+<body><main class="card"><div class="brand"><span class="mark">L</span>LicenseMVP 管理后台</div><p class="subtitle">使用管理员账号登录授权服务控制台</p>
+  {{if .Error}}<div class="alert" role="alert">{{.Error}}</div>{{end}}
+  <form method="post" action="/admin/login" autocomplete="on">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label for="username">管理员账号</label><input id="username" name="username" autocomplete="username" maxlength="32" required autofocus>
+    <label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
+    <button class="primary" type="submit">登录</button>
+  </form><div class="foot">管理操作受 HTTPS、登录会话和权限控制保护</div>
+</main></body></html>

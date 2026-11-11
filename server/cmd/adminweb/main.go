@@ -1,5 +1,5 @@
 // Command adminweb serves the license management UI on loopback only.
-// Nginx must authenticate every /admin/ request before proxying here.
+// The admin web app provides role-aware authentication; Nginx terminates HTTPS.
 package main
 
 import (
@@ -19,13 +19,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"license-mvp/server/internal/aiconfig"
 	"license-mvp/server/internal/store"
 )
 
-//go:embed dashboard.tmpl ai.tmpl layout.tmpl model-catalog.json
+//go:embed dashboard.tmpl ai.tmpl layout.tmpl admins.tmpl login.tmpl password.tmpl model-catalog.json
 var assets embed.FS
 
 var dashboard = template.Must(template.ParseFS(assets, "dashboard.tmpl", "layout.tmpl"))
@@ -37,15 +38,24 @@ type row struct {
 
 type view struct {
 	CSRF, Error, Notice, Query, Status, Plan, Prev, Next   string
+	Username, Role, Current                                string
 	Rows                                                   []row
 	Generated                                              []string
 	Total, Unused, Active, Expired, Revoked, Matches, Page int
+	Quota, QuotaUsed, QuotaRemaining, CountMax             int
+	IsSuperAdmin                                           bool
 }
 
 type app struct {
-	aiPath string
-	store  *store.Store
-	csrf   string
+	aiPath            string
+	store             *store.Store
+	csrf              string // Test-only fallback; production uses per-session CSRF tokens.
+	authMu            *sync.Mutex
+	sessions          map[string]adminSession
+	loginChallenges   map[string]time.Time
+	loginAttempts     map[string]loginAttempt
+	bootstrapPath     string
+	dummyPasswordHash string
 }
 
 func main() {
@@ -59,20 +69,24 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	csrfBytes := make([]byte, 32)
-	if _, err := rand.Read(csrfBytes); err != nil {
-		log.Fatal(err)
+	a := &app{store: st, aiPath: envOr("LICENSE_AI_CONFIG_PATH", aiconfig.Path(dbPath))}
+	a.initAuth()
+	if err := a.initializeSuperAdmin(dbPath); err != nil {
+		log.Fatalf("initialize super administrator: %v", err)
 	}
-	a := &app{store: st, csrf: hex.EncodeToString(csrfBytes), aiPath: envOr("LICENSE_AI_CONFIG_PATH", aiconfig.Path(dbPath))}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/admin/", a.home)
-	mux.HandleFunc("/admin/ai", a.ai)
-	mux.HandleFunc("/admin/ai/models", a.aiModels)
-	mux.HandleFunc("/admin/generate", a.generate)
-	mux.HandleFunc("/admin/revoke", a.revoke)
-	mux.HandleFunc("/admin/rebind", a.rebind)
-	mux.HandleFunc("/admin/builtin-ai", a.builtinAI)
-	mux.HandleFunc("/admin/export.csv", a.export)
+	mux.HandleFunc("/admin/login", a.login)
+	mux.Handle("/admin/", a.requireAuth(false, http.HandlerFunc(a.home)))
+	mux.Handle("/admin/password", a.requireAuth(false, http.HandlerFunc(a.password)))
+	mux.Handle("/admin/logout", a.requireAuth(false, http.HandlerFunc(a.logout)))
+	mux.Handle("/admin/ai", a.requireAuth(true, http.HandlerFunc(a.ai)))
+	mux.Handle("/admin/ai/models", a.requireAuth(true, http.HandlerFunc(a.aiModels)))
+	mux.Handle("/admin/admins", a.requireAuth(true, http.HandlerFunc(a.admins)))
+	mux.Handle("/admin/generate", a.requireAuth(false, http.HandlerFunc(a.generate)))
+	mux.Handle("/admin/revoke", a.requireAuth(false, http.HandlerFunc(a.revoke)))
+	mux.Handle("/admin/rebind", a.requireAuth(false, http.HandlerFunc(a.rebind)))
+	mux.Handle("/admin/builtin-ai", a.requireAuth(true, http.HandlerFunc(a.builtinAI)))
+	mux.Handle("/admin/export.csv", a.requireAuth(false, http.HandlerFunc(a.export)))
 	srv := &http.Server{Addr: addr, Handler: secureHeaders(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Printf("license admin listening on %s", addr)
 	log.Fatal(srv.ListenAndServe())
@@ -111,7 +125,32 @@ func (a *app) render(w http.ResponseWriter, r *http.Request, status int, message
 	if page < 1 {
 		page = 1
 	}
-	v := view{CSRF: a.csrf, Query: r.URL.Query().Get("q"), Status: statusFilter, Plan: planFilter, Page: page, Generated: generated, Total: len(cards)}
+	session := a.currentSession(r)
+	if session.Role == store.RoleAdmin {
+		owned := cards[:0]
+		for _, card := range cards {
+			if card.CreatedBy == session.Username {
+				owned = append(owned, card)
+			}
+		}
+		cards = owned
+	}
+	v := view{CSRF: session.CSRF, Username: session.Username, Role: string(session.Role), Current: "cards", IsSuperAdmin: session.Role == store.RoleSuperAdmin, Query: r.URL.Query().Get("q"), Status: statusFilter, Plan: planFilter, Page: page, Generated: generated, Total: len(cards), CountMax: 100}
+	if session.Role == store.RoleAdmin {
+		if account, getErr := a.store.Admin(session.Username); getErr == nil {
+			v.Quota = account.CardQuota
+		}
+		v.QuotaUsed, _ = a.store.CardCountByAdmin(session.Username)
+		v.QuotaRemaining = v.Quota - v.QuotaUsed
+		if v.QuotaRemaining < 0 {
+			v.QuotaRemaining = 0
+		}
+		if v.QuotaRemaining < v.CountMax {
+			v.CountMax = v.QuotaRemaining
+		}
+	} else {
+		v.QuotaRemaining = -1
+	}
 	if status >= 400 {
 		v.Error = message
 	} else {
@@ -186,7 +225,8 @@ func (a *app) checkPost(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	provided := r.PostForm.Get("csrf")
-	if subtle.ConstantTimeCompare([]byte(provided), []byte(a.csrf)) != 1 {
+	expected := a.currentSession(r).CSRF
+	if expected == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
 		http.Error(w, "页面已失效，请刷新后重试", http.StatusForbidden)
 		return false
 	}
@@ -208,8 +248,13 @@ func (a *app) generate(w http.ResponseWriter, r *http.Request) {
 		a.render(w, r, http.StatusBadRequest, "备注不能超过 200 字", nil)
 		return
 	}
-	codes, err := a.store.Generate(plan, count, note, randomCode, r.PostForm.Get("builtin_ai") == "on")
+	session := a.currentSession(r)
+	codes, err := a.store.GenerateForAdmin(session.Username, plan, count, note, randomCode, r.PostForm.Get("builtin_ai") == "on")
 	if err != nil {
+		if errors.Is(err, store.ErrQuotaExceeded) {
+			a.render(w, r, http.StatusForbidden, "已达到当前管理员的卡密配额，请联系超级管理员调整", nil)
+			return
+		}
 		log.Printf("generate cards: %v", err)
 		a.render(w, r, http.StatusInternalServerError, "生成失败，请稍后重试", nil)
 		return
@@ -224,6 +269,10 @@ func (a *app) revoke(w http.ResponseWriter, r *http.Request) {
 	code := strings.ToUpper(strings.TrimSpace(r.PostForm.Get("code")))
 	if len(code) < 8 || len(code) > 40 {
 		a.render(w, r, http.StatusBadRequest, "卡密格式错误", nil)
+		return
+	}
+	if !a.canManageCard(r, code) {
+		a.render(w, r, http.StatusForbidden, "无权操作其他管理员创建的卡密", nil)
 		return
 	}
 	if err := a.store.Revoke(code); err != nil {
@@ -247,6 +296,10 @@ func (a *app) rebind(w http.ResponseWriter, r *http.Request) {
 	newID := strings.ToLower(strings.TrimSpace(r.PostForm.Get("new_machine")))
 	if len(code) < 8 || len(code) > 40 || len(newID) != 32 || newID == oldID {
 		a.render(w, r, http.StatusBadRequest, "请输入不同的 32 位机器码", nil)
+		return
+	}
+	if !a.canManageCard(r, code) {
+		a.render(w, r, http.StatusForbidden, "无权操作其他管理员创建的卡密", nil)
 		return
 	}
 	if _, err := hex.DecodeString(newID); err != nil {
@@ -278,6 +331,15 @@ func (a *app) export(w http.ResponseWriter, r *http.Request) {
 		log.Printf("export cards: %v", err)
 		http.Error(w, "导出失败", http.StatusInternalServerError)
 		return
+	}
+	if session := a.currentSession(r); session.Role == store.RoleAdmin {
+		owned := cards[:0]
+		for _, card := range cards {
+			if card.CreatedBy == session.Username {
+				owned = append(owned, card)
+			}
+		}
+		cards = owned
 	}
 	sort.Slice(cards, func(i, j int) bool { return cards[i].CreatedAt.After(cards[j].CreatedAt) })
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
@@ -325,9 +387,22 @@ func (a *app) builtinAI(w http.ResponseWriter, r *http.Request) {
 		a.render(w, r, 400, "卡密或权限参数无效", nil)
 		return
 	}
+	if !a.canManageCard(r, code) {
+		a.render(w, r, http.StatusForbidden, "无权操作其他管理员创建的卡密", nil)
+		return
+	}
 	if err := a.store.SetBuiltinAI(code, r.PostForm.Get("enabled") == "true"); err != nil {
 		a.render(w, r, 400, "卡密不存在或更新失败", nil)
 		return
 	}
 	a.render(w, r, 200, "内置 AI 权限已更新，下一次请求立即生效", nil)
+}
+
+func (a *app) canManageCard(r *http.Request, code string) bool {
+	session := a.currentSession(r)
+	if session.Role == store.RoleSuperAdmin {
+		return true
+	}
+	card, err := a.store.Lookup(code)
+	return err == nil && card.CreatedBy == session.Username
 }

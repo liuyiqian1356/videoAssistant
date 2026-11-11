@@ -3,6 +3,7 @@ package main
 import (
 	"html/template"
 	"license-mvp/server/internal/aiconfig"
+	"license-mvp/server/internal/store"
 	"log"
 	"net/http"
 	"strings"
@@ -11,12 +12,13 @@ import (
 var aiPage = template.Must(template.ParseFS(assets, "ai.tmpl", "layout.tmpl"))
 
 type aiView struct {
-	Catalog                               template.JS
-	Providers                             []providerView
-	CSRF, Error, Notice                   string
-	Text, Image, Vision                   aiconfig.Model
-	TextHasKey, ImageHasKey, VisionHasKey bool
-	OpenAIHasKey, MiniMaxHasKey           bool
+	Catalog                                      template.JS
+	Providers                                    []providerView
+	CSRF, Error, Notice, Username, Role, Current string
+	Text, Image, Vision                          aiconfig.Model
+	TextHasKey, ImageHasKey, VisionHasKey        bool
+	OpenAIHasKey, MiniMaxHasKey                  bool
+	IsSuperAdmin                                 bool
 }
 
 func (a *app) ai(w http.ResponseWriter, r *http.Request) {
@@ -32,7 +34,8 @@ func (a *app) ai(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "无法读取 AI 配置", 500)
 		return
 	}
-	v := aiView{CSRF: a.csrf, Catalog: template.JS(catalogBytes)}
+	session := a.currentSession(r)
+	v := aiView{CSRF: session.CSRF, Username: session.Username, Role: string(session.Role), Current: "ai", IsSuperAdmin: session.Role == store.RoleSuperAdmin, Catalog: template.JS(catalogBytes)}
 	status := 200
 	if r.Method == http.MethodPost {
 		next := aiconfig.Config{MiniMaxRegion: c.MiniMaxRegion, ProviderKeys: make(map[string]string), ProviderModels: c.ProviderModels}

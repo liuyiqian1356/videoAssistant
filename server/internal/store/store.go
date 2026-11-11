@@ -46,9 +46,28 @@ const (
 	StatusExpired Status = "expired"
 )
 
+type AdminRole string
+
+const (
+	RoleSuperAdmin AdminRole = "superadmin"
+	RoleAdmin      AdminRole = "admin"
+)
+
+// AdminAccount is persisted next to licenses so quota checks and card
+// generation can share the same file lock and cannot race each other.
+type AdminAccount struct {
+	Username     string    `json:"username"`
+	PasswordHash string    `json:"password_hash"`
+	Role         AdminRole `json:"role"`
+	CardQuota    int       `json:"card_quota"`
+	Disabled     bool      `json:"disabled,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
 type Card struct {
 	BuiltinAI   *bool      `json:"builtin_ai,omitempty"`
 	Code        string     `json:"code"`
+	CreatedBy   string     `json:"created_by,omitempty"`
 	Plan        Plan       `json:"plan"`
 	Status      Status     `json:"status"`
 	MachineID   string     `json:"machine_id,omitempty"`
@@ -59,7 +78,8 @@ type Card struct {
 }
 
 type data struct {
-	Cards map[string]*Card `json:"cards"`
+	Cards  map[string]*Card         `json:"cards"`
+	Admins map[string]*AdminAccount `json:"admins,omitempty"`
 }
 
 type Store struct {
@@ -73,10 +93,14 @@ var (
 	ErrRevoked        = errors.New("card revoked")
 	ErrExpired        = errors.New("card expired")
 	ErrBoundElsewhere = errors.New("card bound to another device")
+	ErrQuotaExceeded  = errors.New("administrator card quota exceeded")
+	ErrAdminExists    = errors.New("administrator already exists")
+	ErrAdminNotFound  = errors.New("administrator not found")
+	ErrAdminInvalid   = errors.New("administrator is invalid or disabled")
 )
 
 func Open(path string) (*Store, error) {
-	s := &Store{path: path, d: data{Cards: map[string]*Card{}}}
+	s := &Store{path: path, d: data{Cards: map[string]*Card{}, Admins: map[string]*AdminAccount{}}}
 	if err := s.load(); err != nil {
 		return nil, err
 	}
@@ -94,7 +118,16 @@ func (s *Store) load() error {
 	if len(raw) == 0 {
 		return nil
 	}
-	return json.Unmarshal(raw, &s.d)
+	if err := json.Unmarshal(raw, &s.d); err != nil {
+		return err
+	}
+	if s.d.Cards == nil {
+		s.d.Cards = map[string]*Card{}
+	}
+	if s.d.Admins == nil {
+		s.d.Admins = map[string]*AdminAccount{}
+	}
+	return nil
 }
 
 // withLock takes an OS-level advisory lock on a sibling .lock file so the
@@ -165,11 +198,30 @@ func refreshExpiry(c *Card) {
 // Generate creates n new unused cards for the given plan and returns their
 // codes. codeFn produces one random human-typable code per call.
 func (s *Store) Generate(plan Plan, n int, note string, codeFn func() string, builtinAI ...bool) ([]string, error) {
+	return s.generate("", plan, n, note, codeFn, builtinAI...)
+}
+
+// GenerateForAdmin attributes cards to an account and enforces its cumulative
+// quota under the same file lock as the card writes.
+func (s *Store) GenerateForAdmin(username string, plan Plan, n int, note string, codeFn func() string, builtinAI ...bool) ([]string, error) {
+	return s.generate(username, plan, n, note, codeFn, builtinAI...)
+}
+
+func (s *Store) generate(username string, plan Plan, n int, note string, codeFn func() string, builtinAI ...bool) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var codes []string
 	enabled := len(builtinAI) > 0 && builtinAI[0]
 	err := s.withLock(func() error {
+		if username != "" {
+			account, ok := s.d.Admins[username]
+			if !ok || account.Disabled || (account.Role != RoleAdmin && account.Role != RoleSuperAdmin) {
+				return ErrAdminInvalid
+			}
+			if account.Role == RoleAdmin && generatedByLocked(s.d.Cards, username)+n > account.CardQuota {
+				return ErrQuotaExceeded
+			}
+		}
 		for i := 0; i < n; i++ {
 			var code string
 			for attempt := 0; ; attempt++ {
@@ -183,6 +235,7 @@ func (s *Store) Generate(plan Plan, n int, note string, codeFn func() string, bu
 			}
 			s.d.Cards[code] = &Card{
 				Code:      code,
+				CreatedBy: username,
 				BuiltinAI: &enabled,
 				Plan:      plan,
 				Status:    StatusUnused,
@@ -194,6 +247,16 @@ func (s *Store) Generate(plan Plan, n int, note string, codeFn func() string, bu
 		return nil
 	})
 	return codes, err
+}
+
+func generatedByLocked(cards map[string]*Card, username string) int {
+	count := 0
+	for _, card := range cards {
+		if card.CreatedBy == username {
+			count++
+		}
+	}
+	return count
 }
 
 func (s *Store) Revoke(code string) error {
@@ -320,4 +383,118 @@ func (s *Store) SetBuiltinAI(code string, enabled bool) error {
 		c.BuiltinAI = &enabled
 		return nil
 	})
+}
+
+func (s *Store) AdminCount() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	err := s.withLock(func() error { count = len(s.d.Admins); return nil })
+	return count, err
+}
+
+func (s *Store) Admin(username string) (*AdminAccount, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var result *AdminAccount
+	err := s.withLock(func() error {
+		account, ok := s.d.Admins[username]
+		if !ok {
+			return ErrAdminNotFound
+		}
+		copy := *account
+		result = &copy
+		return nil
+	})
+	return result, err
+}
+
+func (s *Store) Admins() ([]AdminAccount, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var result []AdminAccount
+	err := s.withLock(func() error {
+		for _, account := range s.d.Admins {
+			result = append(result, *account)
+		}
+		return nil
+	})
+	return result, err
+}
+
+// BootstrapAdmin atomically creates the first and only initial superadmin.
+func (s *Store) BootstrapAdmin(username, passwordHash string) error {
+	return s.mutateAdmin(func() error {
+		if len(s.d.Admins) != 0 {
+			return ErrAdminExists
+		}
+		s.d.Admins[username] = &AdminAccount{Username: username, PasswordHash: passwordHash, Role: RoleSuperAdmin, CreatedAt: time.Now().UTC()}
+		return nil
+	})
+}
+
+func (s *Store) CreateAdmin(username, passwordHash string, quota int) error {
+	return s.mutateAdmin(func() error {
+		if _, exists := s.d.Admins[username]; exists {
+			return ErrAdminExists
+		}
+		s.d.Admins[username] = &AdminAccount{Username: username, PasswordHash: passwordHash, Role: RoleAdmin, CardQuota: quota, CreatedAt: time.Now().UTC()}
+		return nil
+	})
+}
+
+func (s *Store) SetAdminQuota(username string, quota int) error {
+	return s.mutateAdmin(func() error {
+		account, ok := s.d.Admins[username]
+		if !ok {
+			return ErrAdminNotFound
+		}
+		if account.Role != RoleAdmin {
+			return ErrAdminInvalid
+		}
+		if quota < generatedByLocked(s.d.Cards, username) {
+			return ErrQuotaExceeded
+		}
+		account.CardQuota = quota
+		return nil
+	})
+}
+
+func (s *Store) SetAdminDisabled(username string, disabled bool) error {
+	return s.mutateAdmin(func() error {
+		account, ok := s.d.Admins[username]
+		if !ok {
+			return ErrAdminNotFound
+		}
+		if account.Role != RoleAdmin {
+			return ErrAdminInvalid
+		}
+		account.Disabled = disabled
+		return nil
+	})
+}
+
+func (s *Store) SetAdminPassword(username, passwordHash string) error {
+	return s.mutateAdmin(func() error {
+		account, ok := s.d.Admins[username]
+		if !ok {
+			return ErrAdminNotFound
+		}
+		account.PasswordHash = passwordHash
+		return nil
+	})
+}
+
+func (s *Store) mutateAdmin(fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.withLock(fn)
+}
+
+func (s *Store) CardCountByAdmin(username string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	err := s.withLock(func() error { count = generatedByLocked(s.d.Cards, username); return nil })
+	return count, err
 }
