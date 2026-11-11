@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   windows:
@@ -53,13 +53,27 @@ jobs:
       - name: Client regression checks
         shell: cmd
         run: .venv-win\Scripts\python.exe -X utf8 -m unittest discover -s tests
-      - uses: actions/upload-artifact@v4
-        with:
-          name: videoAssistant-windows-x64-${{ steps.release.outputs.version }}
-          if-no-files-found: error
-          compression-level: 0
-          path: |
-            client/dist/视频助手-${{ steps.release.outputs.version }}.exe
-            client/dist/THIRD_PARTY_NOTICES.txt
-            client/dist/FFmpeg-GPLv3-LICENSE.txt
-            client/dist/ffmpeg-build-info.txt
+      - name: Publish Windows EXE to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "${{ steps.release.outputs.version }}"
+          $tag = "v$version"
+          $repo = $env:GITHUB_REPOSITORY
+          $exe = "dist/视频助手-$version.exe"
+          $assets = @(
+            $exe,
+            "dist/THIRD_PARTY_NOTICES.txt",
+            "dist/FFmpeg-GPLv3-LICENSE.txt",
+            "dist/ffmpeg-build-info.txt"
+          )
+          gh release view $tag --repo $repo *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $repo --target $env:GITHUB_SHA `
+              --title "视频助手 $version" `
+              --notes "Windows x64 package. Third-party license files are included."
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload $tag @assets --repo $repo --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
