@@ -78,11 +78,10 @@ def export_poster(source, target, title, synopsis, video, log, should_stop, *, r
     def compose_generated(original):
         # Keep successfully generated artwork if only local layout/save failed.
         # Repair can finish that step without paying for another image request.
-        composed = compose_poster(original, title, layout_ready=True)
         theme_cache.parent.mkdir(parents=True, exist_ok=True)
         original.convert("RGB").save(theme_cache, format="PNG")
         theme_meta.write_text(json.dumps(theme_signature, ensure_ascii=False), encoding="utf-8")
-        return composed
+        return compose_poster(original, title, layout_ready=True)
     cached_theme = None
     if theme_cache.is_file() and theme_meta.is_file():
         try:
