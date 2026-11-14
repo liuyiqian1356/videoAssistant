@@ -31,6 +31,7 @@ class WorkPanel(ttk.Frame):
 
         self.in_var = tk.StringVar()
         self.out_var = tk.StringVar()
+        self._output_manual = False
         self.title_var = tk.StringVar()
         self.task_var = tk.StringVar(value=works.TASK_VIDEO)
         self.mode_var = tk.StringVar(value=works.MODE_SMART_DEDUP)
@@ -310,13 +311,17 @@ class WorkPanel(ttk.Frame):
             self.in_var.set(d)
             if not self.batch and not self.title_var.get().strip():
                 self.title_var.set(Path(d).name)
-            if not self.out_var.get().strip():
-                self.out_var.set(str(Path(d) / "输出"))
+            if not self._output_manual:
+                # Single-work outputs sit beside the source work folder;
+                # batch outputs sit beside each source series under its root.
+                default_root = Path(d) if self.batch else Path(d).parent
+                self.out_var.set(str(default_root))
 
     def choose_out(self):
         d = filedialog.askdirectory(title="选择输出目录")
         if d:
             self.out_var.set(d)
+            self._output_manual = True
 
     def _refresh_found(self):
         folder = self.in_var.get().strip()
@@ -338,6 +343,7 @@ class WorkPanel(ttk.Frame):
         self.selected_folders = list(folders)
         self.in_var.set(str(root))
         self.out_var.set(str(output))
+        self._output_manual = False
         self._refresh_found()
 
     def start(self):

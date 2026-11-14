@@ -21,6 +21,7 @@ class SourceScanPanel(ttk.Frame):
         self.on_slice = on_slice
         self.root_var = tk.StringVar()
         self.output_var = tk.StringVar()
+        self._output_manual = False
         self.status_var = tk.StringVar(value="选择源目录后扫描")
         self.series: list[Series] = []
         self._closed = False
@@ -66,14 +67,17 @@ class SourceScanPanel(ttk.Frame):
         chosen = filedialog.askdirectory(title="选择源目录")
         if chosen:
             self.root_var.set(chosen)
-            if not self.output_var.get():
-                self.output_var.set(str(Path(chosen) / "输出"))
+            if not self._output_manual:
+                # Each generated work folder is created beside the source
+                # series folders, without an intermediate “输出” directory.
+                self.output_var.set(str(Path(chosen)))
             self.refresh()
 
     def choose_output(self):
         chosen = filedialog.askdirectory(title="选择输出目录")
         if chosen:
             self.output_var.set(chosen)
+            self._output_manual = True
 
     def refresh(self):
         if not self.root_var.get().strip():

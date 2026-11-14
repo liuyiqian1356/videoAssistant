@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import hashlib
 import re
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -79,16 +80,22 @@ def _has_overlapping_text(recognized):
     return False
 
 
-def _font(size):
+def _font(size, title=""):
+    # Prefer expressive CJK display faces when present, with the bundled brush
+    # font as the cross-platform fallback. Rotating by title makes adjacent
+    # works less templated while remaining stable for the same work.
     candidates = (
-        str(Path(__file__).resolve().parents[1] / "assets/fonts/MaShanZheng-Regular.ttf"),
+        "C:/Windows/Fonts/STXINGKA.TTF", "C:/Windows/Fonts/STXINWEI.TTF",
+        "C:/Windows/Fonts/simkai.ttf", "C:/Windows/Fonts/simhei.ttf",
         "/System/Library/Fonts/Supplemental/Songti.ttc",
-        "C:/Windows/Fonts/STXINGKA.TTF", "C:/Windows/Fonts/simkai.ttf",
-        "C:/Windows/Fonts/simsun.ttc", "/System/Library/Fonts/STHeiti Medium.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
         "/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+        str(Path(__file__).resolve().parents[1] / "assets/fonts/MaShanZheng-Regular.ttf"),
     )
-    for candidate in candidates:
+    start = int.from_bytes(hashlib.sha256(title.encode("utf-8")).digest()[:4], "big") % len(candidates)
+    ordered = candidates[start:] + candidates[:start]
+    for candidate in ordered:
         if Path(candidate).is_file():
             return ImageFont.truetype(candidate, size)
     raise RuntimeError("海报排版需要中文字体，请安装宋体、楷体或 Noto CJK 字体")
@@ -180,17 +187,19 @@ def title_layout(image, title, protected=None, text_regions=()):
                 for bottom in ys:
                     if bottom-y < 60: continue
                     if any(x < r and right > l and y < b and bottom > t for l,t,r,b in protected): continue
-                    for count in range(1, min(24, len(title))+1):
+                    # Commercial poster titles read best in one to three
+                    # deliberate lines. Avoid character-by-character stacks.
+                    for count in range(1, min(3, len(title))+1):
                         chunk = math.ceil(len(title)/count)
                         lines = [title[i:i+chunk] for i in range(0, len(title), chunk)]
                         available_w, available_h = right-x-24, bottom-y-24
                         for size in range(min(150, int(available_h/len(lines))), 17, -2):
-                            font = _font(size)
+                            font = _font(size, title)
                             if max(font.getlength(line) for line in lines)+size*.12 > available_w: continue
                             if len(lines)*(size+8) > available_h: continue
                             # Large lettering first; prefer upper scene space on ties.
                             detail = ImageStat.Stat(image.crop((x,y,right,bottom)).resize((48,48)).convert("L").filter(ImageFilter.FIND_EDGES)).mean[0]
-                            score = size - count*1.5 - y/height*8 - detail*.15
+                            score = size - count*4 - y/height*14 - detail*.2
                             options.append((score, (x,y,right,bottom), lines, size))
                             break
     if not options:
@@ -204,11 +213,15 @@ def title_mask(image, title, protected=None, text_regions=()):
     x,y,right,bottom = area
     tile = Image.new("L", (right-x, bottom-y))
     top = max(12, (tile.height-len(lines)*(size+8))//2)
-    font = _font(size)
+    font = _font(size, title)
+    # A bold, slightly irregular keyline gives the calligraphic display face a
+    # more theatrical silhouette without adding a solid title panel.
+    stroke_width = max(1, round(size * .035))
     for index, line in enumerate(lines):
         lettering = Image.new("L", tile.size)
         ImageDraw.Draw(lettering).text((tile.width/2, top+index*(size+8)+size/2), line,
-                                      font=font, fill=255, anchor="mm")
+                                      font=font, fill=255, anchor="mm",
+                                      stroke_width=stroke_width, stroke_fill=255)
         lettering = lettering.rotate((2,-2,1)[index%3], resample=Image.Resampling.BICUBIC)
         tile = ImageChops.lighter(tile, lettering)
     # Clip glow and shadow too: the entire title treatment stays outside subjects.
@@ -221,8 +234,6 @@ def title_mask(image, title, protected=None, text_regions=()):
 
 def compose_poster(theme, title, *, existing_cover=False, layout_ready=False):
     original = ImageOps.exif_transpose(theme).convert("RGB")
-    if existing_cover:
-        original = original.crop((0, round(original.height * .44), original.width, original.height))
     width, height = SIZE
     canvas = ImageOps.fit(original, SIZE, method=Image.Resampling.LANCZOS).convert("RGBA")
     text_regions = _embedded_text(canvas)
@@ -243,12 +254,24 @@ def compose_poster(theme, title, *, existing_cover=False, layout_ready=False):
         # No collision-free title area exists: preserve the image without
         # placing lettering over a face, existing text, or the main artwork.
         return canvas.convert("RGB")
-    # Metallic ivory/gold lettering, layered dark extrusion and a soft warm glow.
+    # Pick a contrasting title accent from the artwork's overall color mood.
+    sample = ImageStat.Stat(canvas.convert("RGB").resize((40, 40)))
+    red, green, blue = sample.mean
+    if red > green + 22 and blue > green + 16:
+        light, accent = (255, 241, 247), (244, 91, 158)  # romantic magenta
+    elif blue > red + 22 and blue > green + 12:
+        light, accent = (242, 251, 255), (75, 192, 232)  # cool cinematic cyan
+    elif green > red + 18 and green > blue + 8:
+        light, accent = (250, 255, 233), (180, 206, 70)  # fantasy jade
+    else:
+        light, accent = (255, 247, 218), (222, 145, 44)  # classic warm gold
+    # The lettering sits directly on the artwork: metallic color, bold outline,
+    # dimensional shadow and a soft glow, never a solid color banner.
     glow = ImageChops.multiply(mask.filter(ImageFilter.GaussianBlur(10)), allowed)
-    canvas.alpha_composite(Image.composite(Image.new("RGBA", SIZE, (238, 170, 55, 105)),
+    canvas.alpha_composite(Image.composite(Image.new("RGBA", SIZE, (*accent, 105)),
                                           Image.new("RGBA", SIZE), glow))
     shadow = Image.new("L", SIZE)
-    shadow.paste(mask.filter(ImageFilter.MaxFilter(5)), (2, 4))
+    shadow.paste(mask.filter(ImageFilter.MaxFilter(7)), (3, 5))
     shadow = ImageChops.multiply(shadow, allowed)
     canvas.alpha_composite(Image.composite(Image.new("RGBA", SIZE, (61, 28, 10, 255)),
                                           Image.new("RGBA", SIZE), shadow))
@@ -256,7 +279,7 @@ def compose_poster(theme, title, *, existing_cover=False, layout_ready=False):
     gold_draw = ImageDraw.Draw(gold)
     for row in range(height):
         ratio = min(1, max(0, (row - title_top) / 350))
-        color = tuple(round(a * (1 - ratio) + b * ratio) for a, b in zip((255, 247, 218), (204, 141, 48)))
+        color = tuple(round(a * (1 - ratio) + b * ratio) for a, b in zip(light, accent))
         gold_draw.line((0, row, width, row), fill=(*color, 255))
     canvas = Image.composite(gold, canvas, mask)
     return canvas.convert("RGB")
