@@ -60,6 +60,10 @@ MODES = [mode for modes in TASK_MODES.values() for mode in modes]
 WHISPER_MODELS = ["tiny", "base", "small", "medium"]
 
 LogFn = Callable[[str, str], None]
+
+# Per-episode storyboard/engineering artwork is intentionally capped so long
+# series do not produce an unwieldy delivery directory.
+MAX_DELIVERY_ART_EPISODES = 8
 ProgressFn = Callable[[str, int | None], None]
 
 
@@ -228,6 +232,8 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
     journal = journal or Journal(out_dir / ".delivery-state.json", req)
     settings = req.video_settings or PRESETS[req.mode]
     ok = failed = 0
+    if req.deliver_editor_capture and len(videos) > MAX_DELIVERY_ART_EPISODES:
+        log("delivery", f"剪辑器工程图最多生成前 {MAX_DELIVERY_ART_EPISODES} 集，后续集数跳过工程图截图")
     for index, video in zip(episode_numbers or range(1,len(videos)+1), videos):
         if should_stop():
             log("main", "已停止")
@@ -250,8 +256,9 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
         ok += 1
         journal.record(f"video:{index}", "video", f"第{index}集视频输出", number=index, video=video)
         log("delivery", f"视频已生成并校验：{path}")
-        if (req.deliver_clips or req.deliver_editor_capture) and not should_stop():
-            if req.deliver_editor_capture:
+        editor_capture = req.deliver_editor_capture and index <= MAX_DELIVERY_ART_EPISODES
+        if (req.deliver_clips or editor_capture) and not should_stop():
+            if editor_capture:
                 journal.record(f"editor:{index}", "editor", f"第{index}集剪辑器截图", number=index, video=path, error="等待切片和剪辑器截图")
             workspace = (nullcontext(out_dir / "素材") if req.deliver_clips
                          else tempfile.TemporaryDirectory(prefix="editor-clips-"))
@@ -263,7 +270,7 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
                         number=index, video=path)
                     journal.record(f"slices:{index}", "slices", f"第{index}集固定时长素材", number=index, video=path, pieces=pieces)
                     log("delivery", f"{stem}：已按 {DEFAULT_SLICE_SECONDS} 秒切出 {len(pieces)} 段素材")
-                    if req.deliver_editor_capture and not should_stop():
+                    if editor_capture and not should_stop():
                         from .fablecut_capture import capture_episode
 
                         target = out_dir / "工程图输出" / f"{stem}.png"
@@ -337,9 +344,18 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
     episodes = []
     engineering_dir = out_dir / "AI分镜工程图"
     ok = failed = 0
-    analyze = not video_mode or any((req.deliver_report, req.deliver_engineering))
+    if req.deliver_report or (not video_mode and req.deliver_clips):
+        analysis_videos = videos
+    elif req.deliver_engineering:
+        analysis_videos = videos[:MAX_DELIVERY_ART_EPISODES]
+    elif not video_mode:
+        analysis_videos = videos
+    else:
+        analysis_videos = []
+    if req.deliver_engineering and len(videos) > MAX_DELIVERY_ART_EPISODES:
+        log("delivery", f"AI 分镜工程图最多生成前 {MAX_DELIVERY_ART_EPISODES} 集，后续集数跳过")
     with tempfile.TemporaryDirectory(prefix="work-analysis-") as temporary:
-        for i, video in enumerate(videos if analyze else (), start=1):
+        for i, video in enumerate(analysis_videos, start=1):
             if should_stop():
                 log("main", "已停止")
                 break
@@ -391,7 +407,7 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
                     log("delivery", f"{video.stem} 分镜分析报告生成失败 — {e}")
             if req.deliver_clips and not video_mode and analysis_ok:
                 _deliver_clips(video, analysis, out_dir, log, should_stop, journal=journal, number=i)
-            if req.deliver_engineering and not should_stop():
+            if req.deliver_engineering and i <= MAX_DELIVERY_ART_EPISODES and not should_stop():
                 try:
                     episode = workbench.export_episode(engineering_dir, i, video, analysis, client, log, should_stop, title=req.title)
                     if episode is not None:

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import math
+import re
+from difflib import SequenceMatcher
 from pathlib import Path
 import tempfile
 
@@ -10,6 +12,71 @@ from PIL import Image, ImageDraw, ImageChops, ImageFilter, ImageFont, ImageOps, 
 from .ffmpeg_tools import extract_frame, probe_duration_seconds
 
 SIZE = (900, 1200)
+
+
+def _embedded_text(image):
+    """Return OCR text and boxes for artwork already carrying visible type."""
+    try:
+        import numpy as np
+        from ..ocr_rename.engine import _get_ocr_engine
+
+        rgb = np.asarray(image.convert("RGB"))
+        result = _get_ocr_engine()(rgb[:, :, ::-1].copy())
+        boxes = getattr(result, "boxes", None)
+        texts = getattr(result, "txts", None)
+        scores = getattr(result, "scores", None)
+        boxes = [] if boxes is None else boxes
+        texts = [] if texts is None else texts
+        scores = [] if scores is None else scores
+        found = []
+        for index, text in enumerate(texts):
+            clean = re.sub(r"[^\w\u3400-\u9fff]", "", str(text), flags=re.UNICODE)
+            if len(clean) < 2 or (index < len(scores) and float(scores[index]) < .4):
+                continue
+            if index >= len(boxes):
+                continue
+            points = boxes[index]
+            xs = [float(point[0]) for point in points]
+            ys = [float(point[1]) for point in points]
+            found.append((clean, (max(0, min(xs)), max(0, min(ys)),
+                                  min(image.width, max(xs)), min(image.height, max(ys)))))
+        return found
+    except Exception:
+        # OCR is an optional guard; it must not prevent poster delivery.
+        return []
+
+
+def _same_title(title, recognized):
+    wanted = re.sub(r"[^\w\u3400-\u9fff]", "", title, flags=re.UNICODE)
+    if len(wanted) < 3:
+        return False
+    text = "".join(value for value, _ in recognized)
+    if wanted in text:
+        return True
+    matching = SequenceMatcher(None, wanted, text).find_longest_match().size
+    return matching >= min(len(wanted), max(4, round(len(wanted) * .55)))
+
+
+def _is_title_area_text(recognized, image):
+    # AI image models occasionally paint a second, garbled title across the
+    # upper third. Reject that artwork and use a clean frame from the video.
+    return any(y < image.height * .46 and (x2 - x1) >= image.width * .08
+               and (y2 - y1) >= image.height * .018
+               for _, (x1, y, x2, y2) in recognized)
+
+
+def _has_overlapping_text(recognized):
+    for index, (_, first) in enumerate(recognized):
+        ax1, ay1, ax2, ay2 = first
+        area_a = max(1, (ax2 - ax1) * (ay2 - ay1))
+        for _, second in recognized[index + 1:]:
+            bx1, by1, bx2, by2 = second
+            overlap_w = max(0, min(ax2, bx2) - max(ax1, bx1))
+            overlap_h = max(0, min(ay2, by2) - max(ay1, by1))
+            area_b = max(1, (bx2 - bx1) * (by2 - by1))
+            if overlap_w * overlap_h / min(area_a, area_b) >= .18:
+                return True
+    return False
 
 
 def _font(size):
@@ -93,13 +160,14 @@ def subject_regions(image):
             for x, y, r, b in boxes]
 
 
-def title_layout(image, title, protected=None):
+def title_layout(image, title, protected=None, text_regions=()):
     """Fit the complete title into an empty rectangle, never across a subject."""
     title = title.strip()
     if not title:
         raise ValueError("海报标题不能为空")
     width, height = image.size
     protected = subject_regions(image) if protected is None else protected
+    protected = list(protected) + [box for _, box in text_regions]
     margin = 24
     # Rectangle boundaries are determined by subjects, not a fixed title position.
     xs = sorted({margin, width-margin, *(max(margin, min(width-margin, int(v))) for box in protected for v in (box[0], box[2]))})
@@ -131,8 +199,8 @@ def title_layout(image, title, protected=None):
     return area, lines, size
 
 
-def title_mask(image, title, protected=None):
-    area, lines, size = title_layout(image, title, protected)
+def title_mask(image, title, protected=None, text_regions=()):
+    area, lines, size = title_layout(image, title, protected, text_regions)
     x,y,right,bottom = area
     tile = Image.new("L", (right-x, bottom-y))
     top = max(12, (tile.height-len(lines)*(size+8))//2)
@@ -157,7 +225,24 @@ def compose_poster(theme, title, *, existing_cover=False, layout_ready=False):
         original = original.crop((0, round(original.height * .44), original.width, original.height))
     width, height = SIZE
     canvas = ImageOps.fit(original, SIZE, method=Image.Resampling.LANCZOS).convert("RGBA")
-    mask, allowed, title_top = title_mask(canvas, title)
+    text_regions = _embedded_text(canvas)
+    if layout_ready and _is_title_area_text(text_regions, canvas):
+        if _has_overlapping_text(text_regions):
+            raise ValueError("AI 主题画面检测到重叠标题文字，已拒绝并改用干净主题画面")
+        if _same_title(title, text_regions):
+            return canvas.convert("RGB")
+        raise ValueError("AI 主题画面检测到与作品标题不符的内嵌文字，已改用干净主题画面")
+    # If an input cover already contains this work's title, keep its original
+    # typography. OCR regions also reserve space so any new title cannot cover
+    # unrelated credits or subtitles.
+    if _same_title(title, text_regions):
+        return canvas.convert("RGB")
+    try:
+        mask, allowed, title_top = title_mask(canvas, title, text_regions=text_regions)
+    except ValueError:
+        # No collision-free title area exists: preserve the image without
+        # placing lettering over a face, existing text, or the main artwork.
+        return canvas.convert("RGB")
     # Metallic ivory/gold lettering, layered dark extrusion and a soft warm glow.
     glow = ImageChops.multiply(mask.filter(ImageFilter.GaussianBlur(10)), allowed)
     canvas.alpha_composite(Image.composite(Image.new("RGBA", SIZE, (238, 170, 55, 105)),

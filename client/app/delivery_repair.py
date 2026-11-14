@@ -146,6 +146,11 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
         # Another repaired dependency may already have completed this step.
         if journal.data["steps"][key]["status"] != "failed": continue
         label = step["label"]
+        if (step["kind"] in ("engineering", "editor")
+                and int(step.get("number") or 0) > works.MAX_DELIVERY_ART_EPISODES):
+            journal.record(key, step["kind"], label + "（超过前8集上限，按规则跳过）")
+            log("delivery", f"跳过修复：{label}（仅生成前 {works.MAX_DELIVERY_ART_EPISODES} 集）")
+            continue
         progress(f"修复 {index}/{len(snapshot)} · {label}", None)
         log("delivery", f"开始修复：{label}")
         try:
@@ -189,7 +194,9 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
                     if should_stop(): break
                     record_episode(journal, n, video, episode)
                     step = journal.data["steps"][key]
-                    episodes = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(root.glob("episode-*.json"))]
+                    episodes = [item for p in sorted(root.glob("episode-*.json"))
+                                if (item := json.loads(p.read_text(encoding="utf-8"))).get("episode", 0)
+                                <= works.MAX_DELIVERY_ART_EPISODES]
                     workbench.export_index(root, req.title, episodes)
                     if journal.data["steps"][key]["status"] == "failed":
                         raise IncompleteDelivery(journal.data["steps"][key]["error"])
@@ -230,7 +237,10 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
                     works.export_cost_docx(works.cost_service.list_entries(), out/f"{works._safe_name(req.title)}_成本配置报告.docx", template_path=req.cost_template_path)
             elif kind == "index":
                 root=out/"AI分镜工程图"
-                workbench.export_index(root,req.title,[json.loads(p.read_text(encoding="utf-8")) for p in sorted(root.glob("episode-*.json"))])
+                episodes = [item for p in sorted(root.glob("episode-*.json"))
+                            if (item := json.loads(p.read_text(encoding="utf-8"))).get("episode", 0)
+                            <= works.MAX_DELIVERY_ART_EPISODES]
+                workbench.export_index(root,req.title,episodes)
             else:
                 raise IncompleteDelivery("未知修复步骤，请保留失败记录")
             if should_stop(): break

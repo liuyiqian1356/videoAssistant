@@ -53,7 +53,7 @@ def export_metadata(source, target, title, videos, *, synopsis="", episode_count
 def export_poster(source, target, title, synopsis, video, log, should_stop, *, reuse_source=True, videos=None, force=False, require_ai=False):
     output = target / "海报.jpg"
     marker = target / ".poster-meta.json"
-    signature = {"styleVersion": 5, "title": title}
+    signature = {"styleVersion": 6, "title": title}
     try:
         cached = json.loads(marker.read_text(encoding="utf-8")) if output.is_file() and marker.is_file() else {}
         if not force and output.is_file() and all(cached.get(k)==v for k,v in signature.items()):
@@ -78,10 +78,11 @@ def export_poster(source, target, title, synopsis, video, log, should_stop, *, r
     def compose_generated(original):
         # Keep successfully generated artwork if only local layout/save failed.
         # Repair can finish that step without paying for another image request.
+        composed = compose_poster(original, title, layout_ready=True)
         theme_cache.parent.mkdir(parents=True, exist_ok=True)
         original.convert("RGB").save(theme_cache, format="PNG")
         theme_meta.write_text(json.dumps(theme_signature, ensure_ascii=False), encoding="utf-8")
-        return compose_poster(original, title, layout_ready=True)
+        return composed
     cached_theme = None
     if theme_cache.is_file() and theme_meta.is_file():
         try:
@@ -91,8 +92,12 @@ def export_poster(source, target, title, synopsis, video, log, should_stop, *, r
         except (OSError, ValueError):
             pass
     if cached_theme is not None:
-        image = compose_poster(cached_theme, title, layout_ready=True)
-        log("delivery", "复用已成功生成的 AI 主题图，仅补全标题排版")
+        try:
+            image = compose_poster(cached_theme, title, layout_ready=True)
+            log("delivery", "复用已成功生成的 AI 主题图，仅补全标题排版")
+        except Exception as exc:
+            ai_error = exc
+            log("delivery", f"缓存主题图含有冲突文字，改用干净主题画面 — {exc}")
     if image is not None:
         pass
     elif cover:
