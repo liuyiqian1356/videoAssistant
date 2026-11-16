@@ -142,10 +142,27 @@ class AIConfigDialog(ttk.Frame):
             ttk.Label(page, text=label, style="Card.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 18), pady=10)
             ttk.Combobox(page, values=list(options.values()), textvariable=self.selections[kind],
                          state="readonly", width=30).grid(row=row, column=1, sticky="ew", pady=10)
+        prompt_box = tk.Frame(page, bg="#eef4ff", padx=14, pady=12,
+                              highlightbackground="#bfd1f3", highlightthickness=1)
+        prompt_box.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(20, 0))
+        tk.Label(prompt_box, text="海报提示词补充（优先于默认画面要求）", bg="#eef4ff", fg=theme.TEXT,
+                 font=theme.FONT_BOLD, anchor="w").pack(fill="x", pady=(0, 8))
+        self.poster_prompt = tk.Text(
+            prompt_box, height=4, wrap="word", font=theme.FONT, bg="#ffffff", fg=theme.TEXT,
+            insertbackground=theme.TEXT, selectbackground="#dce6fa", selectforeground=theme.TEXT,
+            relief="solid", bd=1, highlightthickness=2, highlightbackground="#bfd1f3",
+            highlightcolor=theme.ACCENT, padx=10, pady=8,
+        )
+        self.poster_prompt.pack(fill="x")
+        self.poster_prompt.insert("1.0", self.data.get("poster_prompt", ""))
+        tk.Label(prompt_box,
+                 text="例如：突出女主角和关键道具，采用暖金色电影光影。保存后用于交付海报和独立海报生成。",
+                 bg="#eef4ff", fg=theme.MUTED, font=theme.FONT_SMALL,
+                 wraplength=560, justify="left", anchor="w").pack(fill="x", pady=(8, 0))
         ttk.Label(
-            page, text="使用后台内置模型无需填写 Key。\n使用个人模型时，在左侧服务商页面填写 Key，再从列表选择模型。\n文字、海报和分镜视觉可分别选择服务商。",
+            page, text="个人 Key 优先；未填写个人 Key 时，调用后台已启用的对应模型。\n仅在客户端选择 MiniMax 或保存后台 MiniMax Key，不会自动启用后台海报生成。管理员还需配置海报模型、开启该功能，并确保图片额度可用。",
             style="Muted.TLabel", wraplength=470, justify="left",
-        ).grid(row=4, column=0, columnspan=2, sticky="w", pady=22)
+        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=22)
         return page
 
     def _provider_page(self, parent, provider):
@@ -315,6 +332,7 @@ class AIConfigDialog(ttk.Frame):
     def values(self):
         result = copy.deepcopy(self.data)
         result["schema_version"] = 2
+        result["poster_prompt"] = self.poster_prompt.get("1.0", "end-1c").strip()[:3000]
         for kind, var in self.selections.items():
             result[f"{kind}_provider"] = next(key for key, label in CHOICES.items() if label == var.get())
         try:
@@ -389,9 +407,13 @@ class AIConfigDialog(ttk.Frame):
                     with Image.open(io.BytesIO(payload)) as result:
                         result.verify()
                 elif kind == "vision":
-                    run_model_task(lambda: single_attempt(routing.vision_client(data)).describe("简洁描述图片。", "用一句话描述主要内容", [Path(image)]), label="测试视觉", log=report)
+                    client = single_attempt(routing.vision_client(data))
+                    run_model_task(lambda: client.describe("简洁描述图片。", "用一句话描述主要内容", [Path(image)]),
+                                   label="测试视觉", log=report, model_client=client)
                 else:
-                    run_model_task(lambda: single_attempt(routing.chat_client(data)).complete("你是接口连通性测试助手。", "请回复连接成功"), label="测试文字", log=report)
+                    client = single_attempt(routing.chat_client(data))
+                    run_model_task(lambda: client.complete("你是接口连通性测试助手。", "请回复连接成功"),
+                                   label="测试文字", log=report, model_client=client)
                 model = profile[{"text":"model", "image":"image_model", "vision":"vision_model"}[kind]]
                 self.events.put(f"测试成功（个人 Key · {PROVIDERS[provider]} · {model}）")
             except Exception as exc:

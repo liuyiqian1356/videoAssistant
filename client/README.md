@@ -42,6 +42,8 @@ export APP_LICENSE_SERVER_URL=http://127.0.0.1:8787   # 指向你本地跑的 se
 python -m app.main
 ```
 
+在这台 Mac 的 Codex 环境运行当前源码时，从 `client` 目录执行 `.venv-mac/bin/python launcher.py`，并使用可访问桌面会话的持久终端（Codex 的 `exec_command` 需 `sandbox_permissions: "require_escalated"`）。默认沙箱运行 Tk 会以 134 退出；不要改开 `dist` 中的旧版 App 来验证新代码。版本号只在打包时更新。
+
 ## 自测过的东西（这次开发时已验证，不是空话）
 
 - `app/license/*` 已经和 `../server` 真实跑起来做过端到端测试：全新激活、错误卡密、同机器重装再激活、换机器被拒、服务器主动吊销后客户端能检测到并锁定、服务器连不上时按"离线容忍"处理（不会把已激活用户锁死）。

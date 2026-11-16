@@ -35,8 +35,12 @@ def single_attempt(client):
     return client
 
 def run_model_task(action, *, label="模型任务", log=lambda *_: None,
-                   should_stop=lambda: False, wait=None):
+                   should_stop=lambda: False, wait=None, model_client=None):
     wait = wait or _wait_retry
+    model_context = ""
+    if isinstance(getattr(model_client, "route_info", None), dict):
+        from .routing import route_label
+        model_context = f"；调用模型：{route_label(model_client)}"
     for attempt in range(MAX_RETRIES + 1):
         if should_stop():
             raise ModelTaskCancelled("模型任务已停止")
@@ -44,7 +48,10 @@ def run_model_task(action, *, label="模型任务", log=lambda *_: None,
             result = action()
             if should_stop():
                 raise ModelTaskCancelled("模型任务已停止")
-            if attempt:
+            if model_context:
+                outcome = f"第 {attempt} 次重试成功" if attempt else "模型调用成功"
+                log("delivery", f"{label}：{outcome}{model_context}")
+            elif attempt:
                 log("delivery", f"{label}：第 {attempt} 次重试成功")
             return result, attempt + 1
         except ModelTaskCancelled:
@@ -52,7 +59,7 @@ def run_model_task(action, *, label="模型任务", log=lambda *_: None,
         except Exception as exc:
             if should_stop():
                 raise ModelTaskCancelled("模型任务已停止") from exc
-            reason = str(exc).split("；原始内容：", 1)[0][:700]
+            reason = str(exc).split("；原始内容：", 1)[0][:700] + model_context
             if attempt == MAX_RETRIES:
                 raise ModelTaskFailed(reason, attempt + 1) from exc
             log("delivery", f"{label}：本次未完成，将重试 {attempt + 1}/{MAX_RETRIES} — {reason}")
@@ -66,4 +73,5 @@ def generate_image(client, prompt, *, log=lambda *_: None, should_stop=lambda: F
         with Image.open(io.BytesIO(payload)) as image:
             image.verify()
         return payload
-    return run_model_task(action, label="AI 图片生成", log=log, should_stop=should_stop)[0]
+    return run_model_task(action, label="AI 图片生成", log=log, should_stop=should_stop,
+                          model_client=client)[0]

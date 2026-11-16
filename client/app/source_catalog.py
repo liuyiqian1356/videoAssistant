@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm"}
-POSTER_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+POSTER_EXTS = {".jpg", ".jpeg", ".jgp", ".jfif", ".png", ".webp", ".bmp"}
 
 
 def _natural_key(path: Path):

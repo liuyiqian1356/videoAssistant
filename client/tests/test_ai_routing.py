@@ -29,6 +29,12 @@ class RoutingTests(unittest.TestCase):
         with patch.object(routing, 'server_models', return_value={'text': {'enabled': False}}):
             with self.assertRaises(ProviderError): routing.chat_client({})
 
+    def test_saved_provider_without_personal_key_does_not_enable_server_image(self):
+        with patch.object(routing, 'server_models', return_value={'image': {'enabled': False, 'provider': 'volcengine'}}):
+            with self.assertRaisesRegex(ProviderError, '后台尚未启用内置海报模型') as caught:
+                routing.image_client({'schema_version': 2, 'image_provider': 'minimax'})
+            self.assertIn('保存服务商 Key 不等于启用图片模型', str(caught.exception))
+
     def test_personal_failure_not_retried_on_server(self):
         client = routing.chat_client({'provider':'deepseek','model':'test','api_key':'key'})
         with patch.object(client,'_post',side_effect=ProviderError('bad key')), patch.object(routing,'_relay',side_effect=AssertionError('no fallback')):

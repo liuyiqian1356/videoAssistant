@@ -1,13 +1,13 @@
 """License server configuration.
 
 Override via environment variable for testing/staging without rebuilding
-the exe. Change DEFAULT_SERVER_URL once you have a real domain.
+the exe. The default matches the production URL used by both build scripts.
 """
 import os
 import sys
 from pathlib import Path
 
-DEFAULT_SERVER_URL = "https://license.yourdomain.com"
+DEFAULT_SERVER_URL = "https://120.27.187.66"
 
 
 def _bundled_server_url():

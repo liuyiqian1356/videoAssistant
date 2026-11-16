@@ -45,7 +45,8 @@ def generate_work_identity(folder, source_title, videos, should_stop, log):
                     "你是视频内容分析师。只根据给出的抽样画面归纳角色、场景和剧情线索，不能确定的内容注明。",
                     "这些画面来自同一部作品的不同时间位置，请整理一段中文内容摘要。",
                     frames[:8],
-                ), label="内容摘要视觉分析", log=log, should_stop=should_stop)[0]
+                ), label="内容摘要视觉分析", log=log, should_stop=should_stop,
+                    model_client=visual_client)[0]
                 evidence += "\n画面摘要：" + visual[:3000]
             except ModelTaskCancelled:
                 return None
@@ -83,4 +84,5 @@ def generate_work_identity(folder, source_title, videos, should_stop, log):
         if not summary:
             raise ProviderError("模型未返回内容简介")
         return title, limit_synopsis(summary)
-    return run_model_task(action, label="剧名与简介生成", log=log, should_stop=should_stop)[0]
+    return run_model_task(action, label="剧名与简介生成", log=log, should_stop=should_stop,
+                          model_client=text_client)[0]

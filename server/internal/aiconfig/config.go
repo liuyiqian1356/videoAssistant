@@ -90,7 +90,7 @@ func Validate(c Config) error {
 		}
 		if i == 1 {
 			name := strings.ToLower(m.Model)
-			if strings.HasPrefix(name, "gpt-") && !strings.HasPrefix(name, "gpt-image") || strings.HasPrefix(name, "doubao-seed-") || strings.HasPrefix(name, "minimax-") || strings.HasPrefix(name, "deepseek") {
+			if strings.HasPrefix(name, "gpt-") && !strings.HasPrefix(name, "gpt-image") || strings.HasPrefix(name, "doubao-seed-") || strings.HasPrefix(name, "minimax-") && name != "minimax-h3-image" || strings.HasPrefix(name, "deepseek") {
 				return errors.New("海报请选择图片模型，不能使用文字或视觉模型")
 			}
 		}

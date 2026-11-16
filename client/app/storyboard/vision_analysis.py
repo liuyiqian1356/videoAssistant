@@ -31,7 +31,8 @@ def analyze_shot(client, prompt, frames, log, should_stop, label):
             raise ValueError("视觉模型未返回有效镜头描述")
         return result
     try:
-        return run_model_task(action, label=f"{label}：视觉分析", log=log, should_stop=should_stop, wait=_wait_retry)
+        return run_model_task(action, label=f"{label}：视觉分析", log=log, should_stop=should_stop,
+                              wait=_wait_retry, model_client=client)
     except ModelTaskCancelled:
         return None
     except ModelTaskFailed as exc:

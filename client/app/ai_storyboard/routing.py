@@ -30,7 +30,7 @@ def _relay(path, *, timeout=430, **fields):
             message = ''
         raise ProviderError(message or f'内置 AI 服务返回错误（{exc.code}）') from exc
     except (OSError, ValueError) as exc:
-        raise ProviderError('无法连接内置 AI 服务，请检查网络或配置个人 API Key') from exc
+        raise ProviderError(f'无法连接内置 AI 服务（{license_config.SERVER_URL}），请检查网络或配置个人 API Key') from exc
 
 
 _models_lock = threading.Lock()
@@ -82,8 +82,13 @@ class ServerImageClient:
     def __init__(self, model=""):
         self.model = model
 
-    def generate(self, prompt):
-        result = _relay('/api/ai/generate', kind='image', prompt=prompt)
+    def generate(self, prompt, *, reference_image=None):
+        fields = {"kind": "image", "prompt": prompt}
+        if reference_image is not None:
+            if not self.supports_reference_image:
+                raise ProviderError("当前后台内置海报模型不支持参考图编辑，请改用 MiniMax-H3-Image")
+            fields["images"] = [image_data_url(reference_image)]
+        result = _relay('/api/ai/generate', **fields)
         try:
             return base64.b64decode(result['b64_json'], validate=True)
         except (KeyError, TypeError, ValueError) as exc:
@@ -144,8 +149,10 @@ def image_client(cfg=None):
         return _route((MiniMaxImageClient if provider == "minimax" else VolcengineImageClient)(key, model, **options), "personal", provider, model)
     model = server_models().get("image", {})
     if not model.get("enabled"):
-        raise ProviderError("后台尚未启用内置图片模型，请配置个人图片 API Key 或联系管理员")
-    return _route(ServerImageClient(model.get("model", "后台内置")), "builtin", model.get("provider", ""), model.get("model", ""))
+        raise ProviderError("未配置个人图片 Key，且后台尚未启用内置海报模型。保存服务商 Key 不等于启用图片模型；请在后台检查海报模型、启用状态和额度，或填写个人图片 Key")
+    client = ServerImageClient(model.get("model", "后台内置"))
+    client.supports_reference_image = model.get("provider") == "minimax" and model.get("model") == "MiniMax-H3-Image"
+    return _route(client, "builtin", model.get("provider", ""), model.get("model", ""))
 
 
 class ServerVisionClient:

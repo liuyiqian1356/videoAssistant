@@ -49,4 +49,5 @@ def generate_storyboard(client: ChatClient, topic: str, scene_count: int = 6, *,
         if not scenes:
             raise ProviderError("AI 返回的分镜列表为空")
         return Storyboard(title=data.get("title", topic), scenes=scenes)
-    return run_model_task(action, label="AI 分镜脚本", log=log, should_stop=should_stop)[0]
+    return run_model_task(action, label="AI 分镜脚本", log=log, should_stop=should_stop,
+                          model_client=client)[0]

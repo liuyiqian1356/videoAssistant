@@ -33,5 +33,5 @@ class HomePage(ttk.Frame):
         hint = ttk.Frame(self, style="Card.TFrame", padding=20)
         hint.grid(row=4, sticky="ew")
         ttk.Label(hint, text="交付小贴士", style="Section.TLabel").pack(anchor="w")
-        ttk.Label(hint, text="• 视频与报告、海报、工程图可并行生成，按所需勾选即可。\n• 红色日志表示失败或不可用；处理结束后可点“修复”仅重试失败步骤。\n• 更换安装版本会保留机器码、激活状态与个人配置。", style="Muted.TLabel", justify="left", wraplength=740).pack(anchor="w", pady=(10, 0))
+        ttk.Label(hint, text="• 视频与报告、海报、工程图可并行生成，按所需勾选即可。\n• 绿色日志表示交付或模型调用成功；红色表示失败或不可用。处理结束后可点“修复”仅重试失败步骤。\n• 更换安装版本会保留机器码、激活状态与个人配置。", style="Muted.TLabel", justify="left", wraplength=740).pack(anchor="w", pady=(10, 0))
         self.rowconfigure(5, weight=1)
