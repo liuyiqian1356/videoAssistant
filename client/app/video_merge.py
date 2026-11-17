@@ -14,6 +14,7 @@ from PIL import Image
 
 from .dedup.processor import ProcessingCancelled, probe
 from .media_tools import executable
+from .dedup.processor import quality_args
 from .process_utils import hidden_process_options
 
 OVERLAP_ALGORITHM_VERSION = 2
@@ -117,10 +118,13 @@ def merge_episode_group(sources, target: Path, should_stop: Callable[[], bool] =
     for index, (trim, metadata) in enumerate(zip(tail_trims, info)):
         if trim < 0 or trim >= metadata["duration"]:
             raise ValueError(f"第{index + 1}段的片尾裁剪时长无效")
-    width = max(64, min(1920, max(item["width"] for item in info)))
-    height = max(64, min(1920, max(item["height"] for item in info)))
+    width = max(64, max(item["width"] for item in info))
+    height = max(64, max(item["height"] for item in info))
     width += width % 2
     height += height % 2
+    frame_rate = info[0].get("frame_rate", "30/1")
+    if frame_rate in {"0/0", "0/1", "0"}:
+        frame_rate = "30/1"
     command = [executable("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
     for source in sources:
         command.extend(("-i", str(source)))
@@ -133,7 +137,7 @@ def merge_episode_group(sources, target: Path, should_stop: Callable[[], bool] =
         filters.append(
             f"[{index}:v:0]{video_prefix}setpts=PTS-STARTPTS,"
             f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={frame_rate},"
             f"format=yuv420p[v{index}]"
         )
         if metadata["has_audio"]:
@@ -150,7 +154,7 @@ def merge_episode_group(sources, target: Path, should_stop: Callable[[], bool] =
         inputs.extend((f"[v{index}]", f"[a{index}]"))
     filters.append(f"{' '.join(inputs)}concat=n={len(sources)}:v=1:a=1[vout][aout]")
     command.extend(("-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "[aout]",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", *quality_args(max(6, *(item.get("bit_rate", 0) / 1_000_000 for item in info))), "-pix_fmt", "yuv420p",
                     "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"))
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)

@@ -244,7 +244,8 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
         try:
             stem = f"{_safe_name(req.title)}-第{index}集"
             path = process_video(video, out_dir, req.mode, settings, should_stop, filename=f"{stem}.mp4",
-                                 on_progress=lambda percent: progress(stage, percent))
+                                 on_progress=lambda percent: progress(stage, percent),
+                                 on_log=lambda message: log("main", f"{video.name}：{message}"))
         except ProcessingCancelled:
             log("main", "已停止；未完成的临时视频已清理")
             break

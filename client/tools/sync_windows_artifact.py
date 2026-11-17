@@ -82,6 +82,9 @@ def download_run(gh, run_id, version, stage, expected_commit=None):
     result = gh_json(gh, "api", f"repos/{REPOSITORY}/actions/runs/{run_id}/artifacts", "--paginate", "--slurp")
     artifacts = [item for page in result for item in page.get("artifacts", [])
                  if item.get("name") == f"videoAssistant-windows-x64-{version}" and not item.get("expired")]
+    if not artifacts:
+        download_release(gh, version, stage, expected_commit)
+        return None, None
     if len(artifacts) != 1:
         raise ValueError("没有唯一匹配当前版本的未过期产物")
     artifact = artifacts[0]
@@ -114,6 +117,33 @@ def download_run(gh, run_id, version, stage, expected_commit=None):
     with archive.open("wb") as target:
         subprocess.run([gh, "api", endpoint], stdout=target, check=True)
     return archive, digest[7:]
+
+
+def download_release(gh, version, stage, expected_commit=None):
+    """Fetch the current workflow's Release assets when it skips Actions ZIPs."""
+    tag = f"v{version}"
+    release = gh_json(gh, "api", f"repos/{REPOSITORY}/releases/tags/{tag}")
+    if expected_commit and release.get("target_commitish") != expected_commit:
+        raise ValueError("Release 提交与本地发布提交不一致")
+    exe = f"videoAssistant-{version}.exe"
+    expected = (exe, *SIDECARS)
+    assets = {asset.get("name"): asset for asset in release.get("assets", [])}
+    for name in expected:
+        asset = assets.get(name)
+        digest = asset.get("digest", "") if asset else ""
+        if not digest.startswith("sha256:") or len(digest) != 71:
+            raise ValueError(f"Release 缺少有效附件或 SHA-256：{name}")
+        subprocess.run([gh, "release", "download", tag, "-R", REPOSITORY,
+                        "--pattern", name, "--dir", str(stage)], check=True)
+        downloaded = stage / name
+        if downloaded.stat().st_size != asset.get("size"):
+            raise ValueError(f"Release 附件大小不一致：{name}")
+        with downloaded.open("rb") as stream:
+            actual = hashlib.file_digest(stream, "sha256").hexdigest()
+        if actual != digest[7:]:
+            raise ValueError(f"Release 附件 SHA-256 不一致：{name}")
+        print(f"已校验 Release 附件：{name}", flush=True)
+    shutil.copyfile(stage / exe, stage / f"视频助手-{version}.exe")
 
 
 def extract_verified(archive, stage, files, sha256=None):
@@ -172,13 +202,16 @@ def main():
             commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=CLIENT, text=True).strip() if args.latest else None
             run_id = latest_run(gh, commit) if args.latest else args.run
             archive, digest = download_run(gh, run_id, version, stage, commit)
-            extract_verified(archive, stage, files, digest)
+            if archive is not None:
+                extract_verified(archive, stage, files, digest)
 
         verify_exe(stage / exe)
         if any(not (stage / name).stat().st_size for name in SIDECARS):
             raise ValueError("产物的第三方许可文件不完整")
         shutil.copyfile(stage / exe, stage / "视频助手.exe")
-        for name in (*SIDECARS, exe, "视频助手.exe"):
+        shutil.copyfile(stage / exe, stage / f"videoAssistant-{version}.exe")
+        shutil.copyfile(stage / exe, stage / "videoAssistant.exe")
+        for name in (*SIDECARS, exe, "视频助手.exe", f"videoAssistant-{version}.exe", "videoAssistant.exe"):
             (stage / name).replace(dist / name)
     print(dist / exe)
 

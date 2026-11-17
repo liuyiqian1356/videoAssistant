@@ -10,7 +10,7 @@ from pathlib import Path
 
 from typing import Callable
 
-from .dedup.processor import ProcessingCancelled, probe
+from .dedup.processor import ProcessingCancelled, quality_args, probe
 from .media_tools import executable
 from .process_utils import hidden_process_options
 
@@ -71,7 +71,7 @@ def slice_video(source: Path, output_root: Path, seconds: float,
                    "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(source),
                    "-map", "0:v:0", "-map", "0:a:0?", "-vf",
                    "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264",
-                   "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                   *quality_args(max(6, info.get("bit_rate", 0) / 1_000_000)), "-pix_fmt", "yuv420p",
                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(staged)]
         try:
             with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errors:

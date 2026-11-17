@@ -24,6 +24,17 @@ SMART = "智能去重"
 DEEP = "深度去重"
 VIDEO_MODES = (NORMAL, SMART, DEEP)
 
+def quality_args(mbps: float = 6.0, preset: str = "medium") -> tuple[str, ...]:
+    # x264 filler makes the requested stream rate measurable even on still scenes.
+    # Use filler directly: nal-hrd=cbr is not supported by the MP4 muxer.
+    rate = str(round(max(4.2, mbps) * 1_000_000))
+    return ("-preset", preset, "-b:v", rate, "-minrate", rate,
+            "-maxrate", rate, "-bufsize", str(int(rate) * 2),
+            "-x264-params", "filler=1:vbv-init=1", "-pix_fmt", "yuv420p")
+
+
+VIDEO_QUALITY_ARGS = quality_args()
+
 
 @dataclasses.dataclass(frozen=True)
 class VideoSettings:
@@ -36,10 +47,18 @@ class VideoSettings:
     saturation: float = 1.0
     noise: int = 0
     fps: int = 0
+    denoise: float = 0.0
+    sharpen: float = 0.3
+    gamma: float = 1.0
+    deinterlace: str = "auto"
+    bitrate_mbps: float = 6.0
+    encoder_preset: str = "medium"
+    auto_quality: bool = True
 
     def validate(self) -> None:
         values = (self.trim_head, self.trim_tail, self.speed, self.crop_percent,
-                  self.brightness, self.contrast, self.saturation)
+                  self.brightness, self.contrast, self.saturation, self.denoise,
+                  self.sharpen, self.gamma, self.bitrate_mbps)
         if not all(math.isfinite(x) for x in values):
             raise ValueError("视频参数必须是有限数值")
         if not (0 <= self.trim_head <= 600 and 0 <= self.trim_tail <= 600):
@@ -54,6 +73,18 @@ class VideoSettings:
             raise ValueError("对比度和饱和度必须在 0.8～1.2 之间")
         if not (isinstance(self.noise, int) and 0 <= self.noise <= 10):
             raise ValueError("噪声强度必须在 0～10 之间")
+        if not (0 <= self.denoise <= 4 and 0 <= self.sharpen <= 1):
+            raise ValueError("降噪强度必须为 0～4，锐化强度必须为 0～1")
+        if not (0.8 <= self.gamma <= 1.3):
+            raise ValueError("暗部提亮必须为 0.8～1.3")
+        if not (4.2 <= self.bitrate_mbps <= 100):
+            raise ValueError("视频码率必须为 4.2～100 Mbps（预留余量保证至少 4 Mbps）")
+        if not isinstance(self.auto_quality, bool):
+            raise ValueError("自动画质开关无效")
+        if self.deinterlace not in {"auto", "off", "on"}:
+            raise ValueError("去隔行模式无效")
+        if self.encoder_preset not in {"fast", "medium", "slow"}:
+            raise ValueError("编码速度无效")
         if self.fps != 0 and not (isinstance(self.fps, int) and 25 <= self.fps <= 30):
             raise ValueError("帧率必须为原帧率（0）或 25～30")
 
@@ -62,7 +93,7 @@ PRESETS = {
     NORMAL: VideoSettings(),
     SMART: VideoSettings(speed=1.02, crop_percent=0.5, contrast=1.01, saturation=1.01),
     DEEP: VideoSettings(speed=1.05, crop_percent=1.5, contrast=1.02,
-                        saturation=1.03, noise=2, fps=27),
+                        saturation=1.03, noise=0, fps=0),
 }
 
 
@@ -73,7 +104,7 @@ class ProcessingCancelled(Exception):
 def probe(path: Path) -> dict:
     result = subprocess.run(
         [executable("ffprobe"), "-v", "error", "-show_entries",
-         "format=duration:stream=codec_type,width,height", "-of", "json", str(path)],
+         "format=duration:stream=codec_type,width,height,bit_rate,avg_frame_rate", "-of", "json", str(path)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, **hidden_process_options(),
     )
     data = json.loads(result.stdout)
@@ -86,19 +117,29 @@ def probe(path: Path) -> dict:
     return {
         "duration": duration,
         "width": int(videos[0]["width"]), "height": int(videos[0]["height"]),
+        "bit_rate": int(videos[0].get("bit_rate", 0) or 0),
+        "frame_rate": videos[0].get("avg_frame_rate", "30/1"),
         "has_audio": any(s.get("codec_type") == "audio" for s in data.get("streams", [])),
     }
 
 
 def _filters(settings: VideoSettings, width: int, height: int) -> list[str]:
     filters = []
+    if settings.deinterlace != "off":
+        mode = "all" if settings.deinterlace == "on" else "interlaced"
+        filters.append(f"bwdif=mode=send_frame:parity=auto:deint={mode}")
+    if settings.denoise:
+        strength = settings.denoise
+        filters.append(f"hqdn3d={strength}:{strength * .75}:{strength * 1.5}:{strength * 1.125}")
     if settings.crop_percent:
         cropped_w = max(2, int(width * (1 - settings.crop_percent / 100) / 2) * 2)
         cropped_h = max(2, int(height * (1 - settings.crop_percent / 100) / 2) * 2)
         filters += [f"crop={cropped_w}:{cropped_h}",
                     f"scale={width // 2 * 2}:{height // 2 * 2}:flags=lanczos"]
-    if (settings.brightness, settings.contrast, settings.saturation) != (0, 1, 1):
-        filters.append(f"eq=brightness={settings.brightness}:contrast={settings.contrast}:saturation={settings.saturation}")
+    if (settings.brightness, settings.contrast, settings.saturation, settings.gamma) != (0, 1, 1, 1):
+        filters.append(f"eq=brightness={settings.brightness}:contrast={settings.contrast}:saturation={settings.saturation}:gamma={settings.gamma}")
+    if settings.sharpen:
+        filters.append(f"unsharp=5:5:{settings.sharpen}:5:5:0")
     if settings.noise:
         filters.append(f"noise=alls={settings.noise}:allf=t+u")
     if settings.speed != 1:
@@ -123,7 +164,8 @@ def output_path(directory: Path, stem: str, mode: str) -> Path:
 def process_video(source: Path, directory: Path, mode: str, settings: VideoSettings,
                   should_stop: Callable[[], bool] = lambda: False, *,
                   filename: str | None = None,
-                  on_progress: Callable[[int], None] | None = None) -> Path:
+                  on_progress: Callable[[int], None] | None = None,
+                  on_log: Callable[[str], None] = lambda _message: None) -> Path:
     if mode not in VIDEO_MODES:
         raise ValueError(f"未知视频处理模式：{mode}")
     settings.validate()
@@ -133,6 +175,9 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
         raise ValueError(f"裁剪后不足 0.5 秒：{source.name}")
     if should_stop():
         raise ProcessingCancelled()
+    if settings.auto_quality:
+        from .quality_analysis import recommend
+        settings = recommend(source, info, settings, should_stop, on_log)
     ffmpeg = executable("ffmpeg")
     directory.mkdir(parents=True, exist_ok=True)
     destination = directory / filename if filename else output_path(directory, source.stem, mode)
@@ -145,8 +190,8 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
     command = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
                "-y", "-ss", f"{settings.trim_head:.3f}", "-t", f"{remaining:.3f}",
                "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?",
-               "-vf", ",".join(filters), "-c:v", "libx264", "-preset", "veryfast",
-               "-crf", "20", "-pix_fmt", "yuv420p"]
+               "-vf", ",".join(filters), "-c:v", "libx264", *quality_args(max(settings.bitrate_mbps, info.get("bit_rate", 0) / 1_000_000), settings.encoder_preset),
+               "-pix_fmt", "yuv420p"]
     if info["has_audio"]:
         if settings.speed != 1:
             command += ["-af", f"atempo={settings.speed}"]
