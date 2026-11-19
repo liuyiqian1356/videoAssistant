@@ -29,7 +29,7 @@ from .cost_report.delivery import export_cost_png
 from .dedup.scanner import scan as scan_duplicates
 from .dedup.processor import (DEEP as MODE_DEEP_DEDUP, NORMAL as MODE_NORMAL,
                               SMART as MODE_SMART_DEDUP, PRESETS, VIDEO_MODES,
-                              ProcessingCancelled, VideoSettings, process_video)
+                              ProcessingCancelled, VideoSettings, probe, process_video)
 from .media_tools import executable
 from .video_slicer import DEFAULT_SLICE_SECONDS, slice_video
 from .video_merge import prepare_episode_groups, prepare_full_series
@@ -271,12 +271,18 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
         if full_series:
             try:
                 segment_seconds = settings.long_video_segment_minutes * 60
-                pieces = slice_video(path, out_dir / "长剧分段", segment_seconds,
-                                     prefix=_safe_name(req.title), category="分段", should_stop=should_stop)
-                short_tail = bool(pieces and probe(pieces[-1])["duration"] < 15 * 60)
-                tail_note = "；最后一段不足15分钟，保留为独立尾段" if short_tail else ""
-                log("delivery", f"整剧已按每段 {settings.long_video_segment_minutes} 分钟切成 {len(pieces)} 段{tail_note}")
-                journal.record("video:full-series-segments", "video", "整剧固定时长分段", video=path, pieces=pieces)
+                full_duration = probe(path)["duration"]
+                if full_duration <= segment_seconds:
+                    log("delivery", f"整剧时长 {full_duration / 60:.1f} 分钟未超过分段时长 {settings.long_video_segment_minutes} 分钟，无需切片")
+                    journal.record("video:full-series-segments", "video", "整剧固定时长分段",
+                                   video=path, pieces=[], skipped=True, reason="整剧时长不超过单段时长")
+                else:
+                    pieces = slice_video(path, out_dir / "长剧分段", segment_seconds,
+                                         prefix=_safe_name(req.title), category="分段", should_stop=should_stop)
+                    short_tail = bool(pieces and probe(pieces[-1])["duration"] < 15 * 60)
+                    tail_note = "；最后一段不足15分钟，保留为独立尾段" if short_tail else ""
+                    log("delivery", f"整剧已按每段 {settings.long_video_segment_minutes} 分钟切成 {len(pieces)} 段{tail_note}")
+                    journal.record("video:full-series-segments", "video", "整剧固定时长分段", video=path, pieces=pieces)
             except Exception as exc:
                 failed += 1
                 journal.record("video:full-series-segments", "video", "整剧固定时长分段", video=path, error=str(exc))

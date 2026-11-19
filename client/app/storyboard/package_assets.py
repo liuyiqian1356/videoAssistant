@@ -369,7 +369,8 @@ def export_poster(source, target, title, synopsis, video, log, should_stop, *, r
             ai_error = theme_errors[0]
         if theme is None or should_stop():
             return
-        image = compose_poster(theme, title)
+        log("delivery", "AI 海报生成失败，改用视频画面制作：先清除画面文字和字幕，再叠加新剧名")
+        image = compose_poster(theme, title, clean_video_text=True)
         log("delivery", "已从多个候选场景制作主题海报，采用完整画面与艺术标题")
     if should_stop():
         return

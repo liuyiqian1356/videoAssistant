@@ -76,7 +76,7 @@ def _title_colors(image, mask, title):
     return top, bottom, outline, shadow
 
 
-def _embedded_text(image):
+def _embedded_text(image, *, min_chars=2, min_score=.4):
     """Return OCR text and boxes for artwork already carrying visible type."""
     try:
         import numpy as np
@@ -93,7 +93,7 @@ def _embedded_text(image):
         found = []
         for index, text in enumerate(texts):
             clean = re.sub(r"[^\w\u3400-\u9fff]", "", str(text), flags=re.UNICODE)
-            if len(clean) < 2 or (index < len(scores) and float(scores[index]) < .4):
+            if len(clean) < min_chars or (index < len(scores) and float(scores[index]) < min_score):
                 continue
             if index >= len(boxes):
                 continue
@@ -147,14 +147,14 @@ def _cover_text_too_large(recognized, image):
     return text_area >= canvas_area * .12
 
 
-def clean_reference_lettering(image, *, preserve_faces=True):
+def clean_reference_lettering(image, *, preserve_faces=True, min_chars=2, min_score=.4):
     """Remove source-cover typography from the image sent to the art model.
 
     The original cover is never changed. AI reference preparation protects
     faces; the local fallback removes all OCR text before adding a new title.
     """
     original = ImageOps.exif_transpose(image).convert("RGB")
-    recognized = _embedded_text(original)
+    recognized = _embedded_text(original, min_chars=min_chars, min_score=min_score)
     if not recognized:
         return original, 0
     try:
@@ -400,7 +400,7 @@ def title_mask(image, title, protected=None, text_regions=()):
     return mask, allowed, y
 
 
-def compose_poster(theme, title, *, existing_cover=False, layout_ready=False):
+def compose_poster(theme, title, *, existing_cover=False, layout_ready=False, clean_video_text=False):
     original = ImageOps.exif_transpose(theme).convert("RGB")
     width, height = SIZE
     canvas = ImageOps.fit(original, SIZE, method=Image.Resampling.LANCZOS).convert("RGBA")
@@ -417,7 +417,16 @@ def compose_poster(theme, title, *, existing_cover=False, layout_ready=False):
             if not removed:
                 break
             canvas = cleaned.convert("RGBA")
-    text_regions = _embedded_text(canvas)
+    if clean_video_text:
+        # Fallback frames may contain dialogue captions at different heights.
+        # Clear every OCR-visible text region before applying the new drama title.
+        for _ in range(2):
+            cleaned, removed = clean_reference_lettering(
+                canvas, preserve_faces=False, min_chars=1, min_score=.2)
+            if not removed:
+                break
+            canvas = cleaned.convert("RGBA")
+    text_regions = _embedded_text(canvas, min_chars=1, min_score=.2) if clean_video_text else _embedded_text(canvas)
     if layout_ready and _is_title_area_text(text_regions, canvas):
         # The image model may draw a tiny, garbled copy of the title. Never
         # treat AI-painted lettering as finished poster typography: clear it
@@ -427,7 +436,7 @@ def compose_poster(theme, title, *, existing_cover=False, layout_ready=False):
     # have already had their old lettering removed above.
     if not existing_cover and not layout_ready and _same_title(title, text_regions):
         return canvas.convert("RGB")
-    if not existing_cover and not layout_ready and any(
+    if not clean_video_text and not existing_cover and not layout_ready and any(
         box[1] > canvas.height * .6 for _, box in text_regions
     ):
         # Video frames often carry subtitles. They are small enough to clean
