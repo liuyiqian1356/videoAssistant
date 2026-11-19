@@ -32,7 +32,7 @@ from .dedup.processor import (DEEP as MODE_DEEP_DEDUP, NORMAL as MODE_NORMAL,
                               ProcessingCancelled, VideoSettings, process_video)
 from .media_tools import executable
 from .video_slicer import DEFAULT_SLICE_SECONDS, slice_video
-from .video_merge import prepare_episode_groups
+from .video_merge import prepare_episode_groups, prepare_full_series
 from .storyboard import package_assets, workbench
 from .storyboard.ffmpeg_tools import cut_clip, probe_duration_seconds
 from .storyboard.export import export_docx as export_analysis_docx
@@ -174,7 +174,17 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
             log("main", f"错误：{exc}")
             return 0, len(videos)
 
-    if req.mode in VIDEO_MODES and req.merge_episodes > 1:
+    settings = req.video_settings or PRESETS.get(req.mode, PRESETS[MODE_SMART_DEDUP])
+    if req.mode in VIDEO_MODES and settings.merge_full_series and len(videos) > 1:
+        try:
+            videos = prepare_full_series(videos, out_dir, journal, log, should_stop, progress)
+        except ProcessingCancelled:
+            log("main", "已停止；整剧合并母片保留供继续处理")
+            return 0, 0
+        except Exception as exc:
+            log("main", f"整剧合并失败：{exc}")
+            return 0, len(videos)
+    elif req.mode in VIDEO_MODES and req.merge_episodes > 1:
         try:
             videos = prepare_episode_groups(videos, out_dir, req.merge_episodes, journal, log,
                                             should_stop, progress)
@@ -232,6 +242,7 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
     journal = journal or Journal(out_dir / ".delivery-state.json", req)
     settings = req.video_settings or PRESETS[req.mode]
     ok = failed = 0
+    full_series = settings.merge_full_series
     if req.deliver_editor_capture and len(videos) > MAX_DELIVERY_ART_EPISODES:
         log("delivery", f"剪辑器工程图最多生成前 {MAX_DELIVERY_ART_EPISODES} 集，后续集数跳过工程图截图")
     for index, video in zip(episode_numbers or range(1,len(videos)+1), videos):
@@ -242,7 +253,7 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
         progress(stage, 0)
         log("main", f"[{index}/{len(videos)}] {video.name}：开始{req.mode}")
         try:
-            stem = f"{_safe_name(req.title)}-第{index}集"
+            stem = f"{_safe_name(req.title)}-全剧" if full_series else f"{_safe_name(req.title)}-第{index}集"
             path = process_video(video, out_dir, req.mode, settings, should_stop, filename=f"{stem}.mp4",
                                  on_progress=lambda percent: progress(stage, percent),
                                  on_log=lambda message: log("main", f"{video.name}：{message}"))
@@ -257,6 +268,20 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
         ok += 1
         journal.record(f"video:{index}", "video", f"第{index}集视频输出", number=index, video=video)
         log("delivery", f"视频已生成并校验：{path}")
+        if full_series:
+            try:
+                segment_seconds = settings.long_video_segment_minutes * 60
+                pieces = slice_video(path, out_dir / "长剧分段", segment_seconds,
+                                     prefix=_safe_name(req.title), category="分段", should_stop=should_stop)
+                short_tail = bool(pieces and probe(pieces[-1])["duration"] < 15 * 60)
+                tail_note = "；最后一段不足15分钟，保留为独立尾段" if short_tail else ""
+                log("delivery", f"整剧已按每段 {settings.long_video_segment_minutes} 分钟切成 {len(pieces)} 段{tail_note}")
+                journal.record("video:full-series-segments", "video", "整剧固定时长分段", video=path, pieces=pieces)
+            except Exception as exc:
+                failed += 1
+                journal.record("video:full-series-segments", "video", "整剧固定时长分段", video=path, error=str(exc))
+                log("delivery", f"整剧分段失败 — {exc}")
+            continue
         editor_capture = req.deliver_editor_capture and index <= MAX_DELIVERY_ART_EPISODES
         if (req.deliver_clips or editor_capture) and not should_stop():
             if editor_capture:

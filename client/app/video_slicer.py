@@ -36,8 +36,8 @@ def slice_video(source: Path, output_root: Path, seconds: float,
                 prefix: str = "片段", category: str = "分镜",
                 should_stop: Callable[[], bool] = lambda: False,
                 on_piece: Callable[[Path], None] = lambda _path: None, *, reuse_existing=False) -> list[Path]:
-    if not math.isfinite(seconds) or not 0.5 <= seconds <= 3600:
-        raise ValueError("切片时长必须在 0.5～3600 秒之间")
+    if not math.isfinite(seconds) or not 0.5 <= seconds <= 10800:
+        raise ValueError("切片时长必须在 0.5～10800 秒之间")
     info = probe(source)
     target_dir = output_root / _safe_name(source.stem)
     target_dir.mkdir(parents=True, exist_ok=True)

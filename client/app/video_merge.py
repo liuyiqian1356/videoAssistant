@@ -261,3 +261,44 @@ def prepare_episode_groups(videos, root: Path, group_size: int, journal, log,
         merged.append(merged_path)
         log("delivery", f"{len(group)} 集已合并为新第{number}集：{merged_path.name}")
     return merged
+
+
+def prepare_full_series(videos, root: Path, journal, log, should_stop=lambda: False, progress=lambda *_: None):
+    """Merge all episodes once, trimming only confident repeated tail overlaps."""
+    videos = list(videos)
+    if len(videos) < 2:
+        return videos
+    trims = [0.0] * len(videos)
+    for index, (previous, current) in enumerate(zip(videos, videos[1:])):
+        if should_stop():
+            raise ProcessingCancelled()
+        try:
+            trims[index] = detect_repeated_tail(previous, current, should_stop=should_stop)
+        except ProcessingCancelled:
+            raise
+        except Exception as exc:
+            log("delivery", f"{previous.name} 重复片尾检测失败，保留原片尾：{exc}")
+        if trims[index]:
+            log("delivery", f"{previous.name} 与下一集有约 {trims[index]:.1f} 秒重复慢放，合并时裁除")
+    target = Path(root) / ".delivery-cache" / "merged-inputs" / "full-series.mp4"
+    signature = {"algorithm_version": OVERLAP_ALGORITHM_VERSION,
+                 "sources": [{"path": str(p.resolve()), "bytes": p.stat().st_size,
+                              "mtime_ns": p.stat().st_mtime_ns} for p in videos],
+                 "tail_trims": trims}
+    marker = target.with_suffix(".json")
+    def render():
+        try:
+            if target.is_file() and json.loads(marker.read_text(encoding="utf-8")) == signature:
+                probe(target)
+                log("delivery", "复用已生成的整剧合并母片")
+                return target
+        except (OSError, ValueError):
+            pass
+        result = merge_episode_group(videos, target, should_stop,
+             lambda message: progress(f"整部剧合并 · {message}", None), trims)
+        marker.write_text(json.dumps(signature, ensure_ascii=False, indent=2), encoding="utf-8")
+        return result
+    result = journal.call("merge:full-series", "merge", "整部剧合并", render,
+                          target=target, sources=videos, group_size=len(videos))
+    log("delivery", f"整剧母片已合并：{result.name}")
+    return [result]

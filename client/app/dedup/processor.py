@@ -54,6 +54,8 @@ class VideoSettings:
     bitrate_mbps: float = 6.0
     encoder_preset: str = "medium"
     auto_quality: bool = True
+    merge_full_series: bool = False
+    long_video_segment_minutes: int = 10
 
     def validate(self) -> None:
         values = (self.trim_head, self.trim_tail, self.speed, self.crop_percent,
@@ -81,6 +83,10 @@ class VideoSettings:
             raise ValueError("视频码率必须为 4.2～100 Mbps（预留余量保证至少 4 Mbps）")
         if not isinstance(self.auto_quality, bool):
             raise ValueError("自动画质开关无效")
+        if not isinstance(self.merge_full_series, bool):
+            raise ValueError("整剧合并设置无效")
+        if not isinstance(self.long_video_segment_minutes, int) or isinstance(self.long_video_segment_minutes, bool) or not 2 <= self.long_video_segment_minutes <= 180:
+            raise ValueError("长视频分段时长必须为 2～180 分钟")
         if self.deinterlace not in {"auto", "off", "on"}:
             raise ValueError("去隔行模式无效")
         if self.encoder_preset not in {"fast", "medium", "slow"}:
