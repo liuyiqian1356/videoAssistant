@@ -98,7 +98,7 @@ class DeliveryPresentationTests(unittest.TestCase):
             with patch('app.ai_storyboard.routing.image_client',
                        return_value=SimpleNamespace(supports_reference_image=False)), \
                  patch('app.storyboard.poster._embedded_text',
-                       side_effect=[[('旧标题', (80, 730, 820, 970))], []]), \
+                       side_effect=[[('旧标题', (80, 730, 820, 970))], [], []]), \
                  patch('app.storyboard.package_assets.select_theme_frame', return_value=frame) as select:
                 with self.assertRaisesRegex(RuntimeError, '可修复重试'):
                     export_poster(source, target, '新剧名', '简介', source / 'a.mp4',
