@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -114,7 +115,14 @@ def merge_episode_group(sources, target: Path, should_stop: Callable[[], bool] =
     tail_trims = list(tail_trims or [0.0] * len(sources))
     if len(tail_trims) != len(sources):
         raise ValueError("合并裁剪时长与视频数量不匹配")
-    info = [probe(path) for path in sources]
+    info = []
+    for index, path in enumerate(sources, 1):
+        if should_stop():
+            raise ProcessingCancelled()
+        try:
+            info.append(probe(path))
+        except Exception as exc:
+            raise RuntimeError(f"读取合并素材 {index}/{len(sources)} 失败：{path}；{exc}") from exc
     for index, (trim, metadata) in enumerate(zip(tail_trims, info)):
         if trim < 0 or trim >= metadata["duration"]:
             raise ValueError(f"第{index + 1}段的片尾裁剪时长无效")
@@ -125,76 +133,101 @@ def merge_episode_group(sources, target: Path, should_stop: Callable[[], bool] =
     frame_rate = info[0].get("frame_rate", "30/1")
     if frame_rate in {"0/0", "0/1", "0"}:
         frame_rate = "30/1"
-    command = [executable("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
-    for source in sources:
-        command.extend(("-i", str(source)))
-    filters = []
-    inputs = []
-    for index, (source, metadata) in enumerate(zip(sources, info)):
-        trim = tail_trims[index]
-        duration = metadata["duration"] - trim
-        video_prefix = f"trim=duration={duration:.6f}," if trim else ""
-        filters.append(
-            f"[{index}:v:0]{video_prefix}setpts=PTS-STARTPTS,"
-            f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={frame_rate},"
-            f"format=yuv420p[v{index}]"
-        )
-        if metadata["has_audio"]:
-            filters.append(
-                f"[{index}:a:0]asetpts=PTS-STARTPTS,aresample=48000,"
-                f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
-                f"apad,atrim=duration={duration:.6f}[a{index}]"
-            )
-        else:
-            filters.append(
-                f"anullsrc=r=48000:cl=stereo,atrim=duration={duration:.6f},"
-                f"asetpts=PTS-STARTPTS[a{index}]"
-            )
-        inputs.extend((f"[v{index}]", f"[a{index}]"))
-    filters.append(f"{' '.join(inputs)}concat=n={len(sources)}:v=1:a=1[vout][aout]")
-    command.extend(("-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "[aout]",
-                    "-c:v", "libx264", *quality_args(max(6, *(item.get("bit_rate", 0) / 1_000_000 for item in info))), "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"))
-    target = Path(target)
+    target = Path(target).resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(prefix=".merge-", suffix=".mp4", dir=target.parent, delete=False) as handle:
-        staged = Path(handle.name)
-    try:
-        command.append(str(staged))
-        last_progress = 0.0
-        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errors:
-            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors,
-                                        **hidden_process_options())
-            while process.poll() is None:
-                if should_stop():
+    expected = sum(item["duration"] - trim for item, trim in zip(info, tail_trims))
+    bitrate = max(6, *(item.get("bit_rate", 0) / 1_000_000 for item in info))
+    estimate = expected * (bitrate * 1_000_000 + 192000) / 8
+    free = shutil.disk_usage(target.parent).free
+    on_progress(f"共 {len(sources)} 集，合并后约 {expected / 60:.1f} 分钟；"
+                f"临时素材与母片预计需要约 {estimate * 2 / 1024**3:.1f} GB，"
+                f"磁盘可用 {free / 1024**3:.1f} GB（实际大小取决于编码结果）")
+    if free < 64 * 1024**2:
+        raise RuntimeError(f"合并准备失败：输出磁盘剩余空间不足 64 MB；目录：{target.parent}")
+
+    def run(command, stage, folder):
+        if should_stop():
+            raise ProcessingCancelled()
+        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as errors:
+            try:
+                process = subprocess.Popen(command, cwd=folder, stdout=subprocess.DEVNULL,
+                                           stderr=errors, **hidden_process_options())
+            except OSError as exc:
+                reason = ("Windows 命令或文件路径超过系统长度限制" if getattr(exc, "winerror", None) == 206
+                          else str(exc))
+                raise RuntimeError(f"{stage}无法启动：{reason}；输出目录：{target.parent}") from exc
+            try:
+                last_progress = 0.0
+                while process.poll() is None:
+                    if should_stop():
+                        raise ProcessingCancelled()
+                    now = time.monotonic()
+                    if now - last_progress >= 1:
+                        on_progress(stage)
+                        last_progress = now
+                    time.sleep(.2)
+            finally:
+                if process.poll() is None:
                     process.terminate()
                     try:
                         process.wait(timeout=5)
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
-                    raise ProcessingCancelled()
-                now = time.monotonic()
-                if now - last_progress >= 1:
-                    on_progress("正在合并视频并统一画面参数…")
-                    last_progress = now
-                time.sleep(.2)
             if process.returncode:
                 errors.seek(0)
-                raise RuntimeError(errors.read()[-3000:].strip() or f"FFmpeg 退出码 {process.returncode}")
+                detail = errors.read()[-6000:].strip()
+                lower = detail.lower()
+                reason = "请查看下方 FFmpeg 具体错误"
+                if "no space left" in lower or "disk full" in lower:
+                    reason = "输出磁盘空间不足"
+                elif "file too large" in lower:
+                    reason = "输出文件超过文件系统大小限制（FAT32 单文件上限约 4 GB）"
+                elif "cannot allocate memory" in lower or "out of memory" in lower:
+                    reason = "内存不足"
+                elif "permission denied" in lower or "access is denied" in lower:
+                    reason = "目录无写入权限或文件被占用"
+                elif "invalid data" in lower or "error while decoding" in lower:
+                    reason = "输入视频损坏或无法解码"
+                remaining = shutil.disk_usage(target.parent).free / 1024**3
+                raise RuntimeError(f"{stage}失败：{reason}；退出码 {process.returncode}；"
+                                   f"总时长 {expected / 60:.1f} 分钟；磁盘剩余 {remaining:.2f} GB；"
+                                   f"FFmpeg：{detail or '没有返回错误文本'}")
+
+    # One decoder at a time bounds memory and command length regardless of episode count.
+    # Relative ASCII names keep the concat manifest independent of long source paths.
+    with tempfile.TemporaryDirectory(prefix=".merge-", dir=target.parent) as temporary:
+        folder = Path(temporary)
+        base = [executable("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
+        parts = []
+        for index, (source, metadata, trim) in enumerate(zip(sources, info, tail_trims)):
+            duration = metadata["duration"] - trim
+            name = f"part-{index:05d}.mp4"
+            command = [*base, "-i", str(source.resolve())]
+            if not metadata["has_audio"]:
+                command.extend(("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"))
+            vf = (f"setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos,"
+                  f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={frame_rate},format=yuv420p")
+            command.extend(("-map", "0:v:0", "-map", "0:a:0" if metadata["has_audio"] else "1:a:0",
+                            "-vf", vf, "-af", "asetpts=PTS-STARTPTS,aresample=48000,apad",
+                            "-t", f"{duration:.6f}", "-c:v", "libx264", *quality_args(bitrate),
+                            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", name))
+            run(command, f"统一素材 {index + 1}/{len(sources)}：{source.name}", folder)
+            parts.append(name)
+        manifest = folder / "inputs.txt"
+        manifest.write_text("".join(f"file '{name}'\n" for name in parts), encoding="utf-8")
+        staged = folder / "merged.mp4"
+        run([*base, "-f", "concat", "-safe", "1", "-i", "inputs.txt", "-map", "0:v:0", "-map", "0:a:0",
+             "-c", "copy", "-movflags", "+faststart", str(staged)], "拼接整剧母片", folder)
         if should_stop():
             raise ProcessingCancelled()
         result = probe(staged)
-        expected = sum(item["duration"] - trim for item, trim in zip(info, tail_trims))
         if abs(result["duration"] - expected) > max(1.0, expected * .02):
-            raise RuntimeError(f"合并后时长异常（预期 {expected:.1f} 秒，实际 {result['duration']:.1f} 秒）")
+            raise RuntimeError(f"合并结果校验失败：预期 {expected:.1f} 秒，实际 {result['duration']:.1f} 秒")
         if not result["has_audio"]:
-            raise RuntimeError("合并结果缺少音轨")
+            raise RuntimeError("合并结果校验失败：缺少音轨")
         os.replace(staged, target)
         return target
-    finally:
-        staged.unlink(missing_ok=True)
 
 
 def prepare_episode_groups(videos, root: Path, group_size: int, journal, log,
@@ -294,8 +327,14 @@ def prepare_full_series(videos, root: Path, journal, log, should_stop=lambda: Fa
                 return target
         except (OSError, ValueError):
             pass
-        result = merge_episode_group(videos, target, should_stop,
-             lambda message: progress(f"整部剧合并 · {message}", None), trims)
+        last_stage = None
+        def report(message):
+            nonlocal last_stage
+            if message != last_stage:
+                log("delivery", f"整剧合并：{message}")
+                last_stage = message
+            progress(f"整部剧合并 · {message}", None)
+        result = merge_episode_group(videos, target, should_stop, report, trims)
         marker.write_text(json.dumps(signature, ensure_ascii=False, indent=2), encoding="utf-8")
         return result
     result = journal.call("merge:full-series", "merge", "整部剧合并", render,
