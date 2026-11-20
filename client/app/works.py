@@ -196,7 +196,21 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
             return 0, len(videos)
 
     if req.mode in VIDEO_MODES:
-        if videos:
+        if videos and settings.merge_full_series:
+            delivery_videos = []
+            log("delivery", "整剧交付内容将在分段完成后，按新的集数分别生成。")
+            ok, failed = _run_video_output(req, videos, out_dir, log, should_stop, progress,
+                                           journal=journal, delivery_videos=delivery_videos)
+            if delivery_videos and not should_stop():
+                log("delivery", f"按分段后的 {len(delivery_videos)} 集生成交付内容")
+                for number, video in enumerate(delivery_videos, 1):
+                    if should_stop():
+                        break
+                    _deliver_video_assets(req, video, video.stem, number, len(delivery_videos),
+                                          out_dir, log, should_stop, progress, journal)
+                _run_deliverables(req, delivery_videos, out_dir, log, should_stop,
+                                  progress, journal=journal)
+        elif videos:
             log("delivery", "视频输出与交付内容并行处理，内容分析使用原始视频。")
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="work-delivery") as pool:
                 delivery = pool.submit(_run_deliverables, req, videos, out_dir, log, should_stop, journal=journal)
@@ -238,7 +252,7 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
     return ok, failed
 
 
-def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journal=None, episode_numbers=None):
+def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journal=None, episode_numbers=None, delivery_videos=None):
     journal = journal or Journal(out_dir / ".delivery-state.json", req)
     settings = req.video_settings or PRESETS[req.mode]
     ok = failed = 0
@@ -276,6 +290,7 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
                     log("delivery", f"整剧时长 {full_duration / 60:.1f} 分钟未超过分段时长 {settings.long_video_segment_minutes} 分钟，无需切片")
                     journal.record("video:full-series-segments", "video", "整剧固定时长分段",
                                    video=path, pieces=[], skipped=True, reason="整剧时长不超过单段时长")
+                    pieces = [path]
                 else:
                     pieces = slice_video(path, out_dir / "长剧分段", segment_seconds,
                                          prefix=_safe_name(req.title), category="分段", should_stop=should_stop)
@@ -283,40 +298,47 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
                     tail_note = "；最后一段不足15分钟，保留为独立尾段" if short_tail else ""
                     log("delivery", f"整剧已按每段 {settings.long_video_segment_minutes} 分钟切成 {len(pieces)} 段{tail_note}")
                     journal.record("video:full-series-segments", "video", "整剧固定时长分段", video=path, pieces=pieces)
+                if delivery_videos is not None:
+                    delivery_videos.extend(pieces)
             except Exception as exc:
                 failed += 1
                 journal.record("video:full-series-segments", "video", "整剧固定时长分段", video=path, error=str(exc))
                 log("delivery", f"整剧分段失败 — {exc}")
             continue
-        editor_capture = req.deliver_editor_capture and index <= MAX_DELIVERY_ART_EPISODES
-        if (req.deliver_clips or editor_capture) and not should_stop():
-            if editor_capture:
-                journal.record(f"editor:{index}", "editor", f"第{index}集剪辑器截图", number=index, video=path, error="等待切片和剪辑器截图")
-            workspace = (nullcontext(out_dir / "素材") if req.deliver_clips
-                         else tempfile.TemporaryDirectory(prefix="editor-clips-"))
-            try:
-                with workspace as clips_root:
-                    progress(f"第 {index}/{len(videos)} 集 · 生成固定时长素材", None)
-                    pieces = journal.call(f"slices:{index}", "slices", f"第{index}集固定时长素材",
-                        lambda: slice_video(path, Path(clips_root), DEFAULT_SLICE_SECONDS, prefix=stem, category="素材", should_stop=should_stop),
-                        number=index, video=path)
-                    journal.record(f"slices:{index}", "slices", f"第{index}集固定时长素材", number=index, video=path, pieces=pieces)
-                    log("delivery", f"{stem}：已按 {DEFAULT_SLICE_SECONDS} 秒切出 {len(pieces)} 段素材")
-                    if editor_capture and not should_stop():
-                        from .fablecut_capture import capture_episode
-
-                        target = out_dir / "工程图输出" / f"{stem}.png"
-                        progress(f"第 {index}/{len(videos)} 集 · 生成剪辑器截图", None)
-                        if journal.call(f"editor:{index}", "editor", f"第{index}集剪辑器截图",
-                            lambda: capture_episode(pieces, target, f"{req.title} · 第{index}集", should_stop),
-                            number=index, video=path, pieces=pieces):
-                            log("delivery", f"剪辑器截图已生成：{target}")
-            except ProcessingCancelled:
-                log("delivery", f"{stem}：素材生成已停止")
-                break
-            except Exception as exc:
-                log("delivery", f"{stem}：素材或剪辑器截图失败 — {exc}")
+        _deliver_video_assets(req, path, stem, index, len(videos), out_dir, log,
+                              should_stop, progress, journal)
     return ok, failed
+
+
+def _deliver_video_assets(req, path, stem, index, total, out_dir, log, should_stop, progress, journal):
+    editor_capture = req.deliver_editor_capture and index <= MAX_DELIVERY_ART_EPISODES
+    if (req.deliver_clips or editor_capture) and not should_stop():
+        if editor_capture:
+            journal.record(f"editor:{index}", "editor", f"第{index}集剪辑器截图", number=index, video=path, error="等待切片和剪辑器截图")
+        workspace = (nullcontext(out_dir / "素材") if req.deliver_clips
+                     else tempfile.TemporaryDirectory(prefix="editor-clips-"))
+        try:
+            with workspace as clips_root:
+                progress(f"第 {index}/{total} 集 · 生成固定时长素材", None)
+                pieces = journal.call(f"slices:{index}", "slices", f"第{index}集固定时长素材",
+                    lambda: slice_video(path, Path(clips_root), DEFAULT_SLICE_SECONDS, prefix=stem, category="素材", should_stop=should_stop),
+                    number=index, video=path)
+                journal.record(f"slices:{index}", "slices", f"第{index}集固定时长素材", number=index, video=path, pieces=pieces)
+                log("delivery", f"{stem}：已按 {DEFAULT_SLICE_SECONDS} 秒切出 {len(pieces)} 段素材")
+                if editor_capture and not should_stop():
+                    from .fablecut_capture import capture_episode
+
+                    target = out_dir / "工程图输出" / f"{stem}.png"
+                    progress(f"第 {index}/{total} 集 · 生成剪辑器截图", None)
+                    if journal.call(f"editor:{index}", "editor", f"第{index}集剪辑器截图",
+                        lambda: capture_episode(pieces, target, f"{req.title} · 第{index}集", should_stop),
+                        number=index, video=path, pieces=pieces):
+                        log("delivery", f"剪辑器截图已生成：{target}")
+        except ProcessingCancelled:
+            log("delivery", f"{stem}：素材生成已停止")
+            return
+        except Exception as exc:
+            log("delivery", f"{stem}：素材或剪辑器截图失败 — {exc}")
 
 
 def _run_deliverables(req, videos, out_dir, log, should_stop,
@@ -334,7 +356,8 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
         try:
             synopsis, episode_count = package_assets.export_metadata(
                 req.input_dir, out_dir, req.title, videos, synopsis=req.generated_synopsis,
-                episode_count=len(videos) if video_mode and req.merge_episodes > 1 else None)
+                episode_count=len(videos) if video_mode and (req.merge_episodes > 1 or
+                    (req.video_settings and req.video_settings.merge_full_series)) else None)
             log("delivery", "作品资料已整理：简介.txt、集数.txt")
         except (OSError, UnicodeError) as exc:
             journal.record("metadata", "metadata", "作品资料", error=str(exc))

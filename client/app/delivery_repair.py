@@ -141,6 +141,11 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
     snapshot = sorted(journal.failures, key=lambda item: priority.get(item[1]["kind"], 4))
     if not any(step["kind"] == "merge" for _, step in snapshot) and req.merge_episodes > 1:
         videos = works.prepare_episode_groups(videos, out, req.merge_episodes, journal, log, should_stop, progress)
+    if req.video_settings and req.video_settings.merge_full_series:
+        segments = journal.data["steps"].get("video:full-series-segments", {})
+        if segments.get("status") == "complete":
+            paths = segments.get("pieces") or [segments.get("video")]
+            videos = [Path(p) for p in paths if p]
     for index, (key, step) in enumerate(snapshot, 1):
         if should_stop(): break
         # Another repaired dependency may already have completed this step.
@@ -205,6 +210,9 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
                     works.export_analysis_docx(analysis, out / f"{title}_分镜分析.docx", title=f"{title} 分镜分析")
             elif kind == "storyboard":
                 works._deliver_ai_storyboard(req, out, log, strict=True, should_stop=should_stop)
+            elif kind == "video" and req.video_settings and req.video_settings.merge_full_series:
+                works.run_work(req, log, should_stop, progress=progress)
+                return len(Journal(journal.path).failures)
             elif kind == "video":
                 works._run_video_output(req, [Path(step["video"])], out, log, should_stop, progress, journal=journal,
                                         episode_numbers=[step["number"]])
@@ -227,7 +235,7 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
                 works.cut_clip(Path(step["video"]), Path(step["target"]), step["start"], step["end"])
             elif kind == "metadata":
                 package_assets.export_metadata(req.input_dir, out, req.title, videos, synopsis=req.generated_synopsis,
-                    episode_count=len(videos) if req.mode in works.VIDEO_MODES and req.merge_episodes > 1 else None)
+                    episode_count=len(videos) if req.mode in works.VIDEO_MODES and (req.merge_episodes > 1 or (req.video_settings and req.video_settings.merge_full_series)) else None)
             elif kind == "cost":
                 if req.mode in works.VIDEO_MODES:
                     works.export_cost_png(req.input_dir, out, req.title, str(len(videos)),
