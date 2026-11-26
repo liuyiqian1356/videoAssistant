@@ -137,7 +137,7 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
     req = works.WorkRequest(**data)
     out = journal.path.parent
     videos = works.list_videos(req.input_dir)
-    priority = {"merge": -1, "video": 0, "analysis": 1, "slices": 2, "editor": 3, "report": 5, "engineering": 6, "index": 7}
+    priority = {"merge": -1, "video": 0, "analysis": 1, "slices": 2, "editor": 3, "report": 5, "engineering": 6, "index": 7, "asset-catalog": 8, "asset-image": 9, "demo-video": 10}
     snapshot = sorted(journal.failures, key=lambda item: priority.get(item[1]["kind"], 4))
     if not any(step["kind"] == "merge" for _, step in snapshot) and req.merge_episodes > 1:
         videos = works.prepare_episode_groups(videos, out, req.merge_episodes, journal, log, should_stop, progress)
@@ -175,6 +175,16 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
                     journal = current
                     raise IncompleteDelivery(current.data["steps"][key]["error"])
                 return len(current.failures)
+            elif kind == "asset-catalog":
+                from .asset_library import export_assets
+                export_assets(out, log, should_stop, journal)
+            elif kind == "asset-image":
+                from .asset_library import generate_asset
+                generate_asset(out, step['asset_id'], log, should_stop)
+            elif kind == "demo-video":
+                from .demo_video import export_demo
+                export_demo(out, req.title, [Path(p) for p in step.get("videos", [])] or videos,
+                            should_stop, log, progress)
             elif kind == "poster":
                 package_assets.export_poster(req.input_dir, out, req.title, req.generated_synopsis or package_assets.read_text(out,"简介.txt"),
                                              videos[0], log, should_stop, reuse_source=not bool(req.generated_synopsis),
@@ -195,7 +205,7 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
                     previous = json.loads(previous_path.read_text(encoding="utf-8")) if previous_path.exists() else None
                     needs_ai = previous is None or any(s.get("analysisStatus") != "complete" for s in previous["shots"])
                     client = vision_client() if needs_ai else None
-                    episode = workbench.export_episode(root, n, video, analysis, client, log, should_stop, title=req.title, previous=previous)
+                    episode = workbench.export_episode(root, n, video, analysis, client, log, should_stop, title=req.title, previous=previous, render=req.deliver_engineering)
                     if should_stop(): break
                     record_episode(journal, n, video, episode)
                     step = journal.data["steps"][key]
@@ -225,7 +235,9 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
                 if not pieces or not all(p.is_file() for p in pieces):
                     pieces = works.slice_video(video, out / ("素材" if req.deliver_clips else ".delivery-cache/editor-pieces"),
                                                works.DEFAULT_SLICE_SECONDS, prefix=stem, category="素材",
-                                               should_stop=should_stop, reuse_existing=True)
+                                               should_stop=should_stop, reuse_existing=True,
+                                               encoder_mode=(req.video_settings or works.PRESETS.get(req.mode, works.PRESETS[works.MODE_SMART_DEDUP])).encoder_mode,
+                                               on_log=lambda message:log("delivery",message))
                 if kind == "editor":
                     from .fablecut_capture import capture_episode
                     if not capture_episode(pieces, out / "工程图输出" / f"{stem}.png", f"{req.title} · 第{n}集", should_stop):

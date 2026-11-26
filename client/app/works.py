@@ -85,6 +85,8 @@ class WorkRequest:
     deliver_editor_capture: bool = False
     generated_synopsis: str = ""
     merge_episodes: int = 1
+    deliver_demo_video: bool = False
+    deliver_assets: bool = False
 
 
 def list_videos(folder: Path) -> list[Path]:
@@ -213,7 +215,7 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
         elif videos:
             log("delivery", "视频输出与交付内容并行处理，内容分析使用原始视频。")
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="work-delivery") as pool:
-                delivery = pool.submit(_run_deliverables, req, videos, out_dir, log, should_stop, journal=journal)
+                delivery = pool.submit(_run_deliverables, req, videos, out_dir, log, should_stop, progress, journal=journal)
                 ok, failed = _run_video_output(req, videos, out_dir, log, should_stop, progress, journal=journal)
                 if not delivery.done() and not should_stop():
                     progress("成片处理结束，正在完成交付内容", None)
@@ -293,7 +295,8 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
                     pieces = [path]
                 else:
                     pieces = slice_video(path, out_dir / "长剧分段", segment_seconds,
-                                         prefix=_safe_name(req.title), category="分段", should_stop=should_stop)
+                                         prefix=_safe_name(req.title), category="分段", should_stop=should_stop,
+                                         encoder_mode=settings.encoder_mode, on_log=lambda message:log("main",message))
                     short_tail = bool(pieces and probe(pieces[-1])["duration"] < 15 * 60)
                     tail_note = "；最后一段不足15分钟，保留为独立尾段" if short_tail else ""
                     log("delivery", f"整剧已按每段 {settings.long_video_segment_minutes} 分钟切成 {len(pieces)} 段{tail_note}")
@@ -321,7 +324,9 @@ def _deliver_video_assets(req, path, stem, index, total, out_dir, log, should_st
             with workspace as clips_root:
                 progress(f"第 {index}/{total} 集 · 生成固定时长素材", None)
                 pieces = journal.call(f"slices:{index}", "slices", f"第{index}集固定时长素材",
-                    lambda: slice_video(path, Path(clips_root), DEFAULT_SLICE_SECONDS, prefix=stem, category="素材", should_stop=should_stop),
+                    lambda: slice_video(path, Path(clips_root), DEFAULT_SLICE_SECONDS, prefix=stem, category="素材", should_stop=should_stop,
+                        encoder_mode=(req.video_settings or PRESETS[req.mode]).encoder_mode,
+                        on_log=lambda message:log("main",f"{stem}：{message}")),
                     number=index, video=path)
                 journal.record(f"slices:{index}", "slices", f"第{index}集固定时长素材", number=index, video=path, pieces=pieces)
                 log("delivery", f"{stem}：已按 {DEFAULT_SLICE_SECONDS} 秒切出 {len(pieces)} 段素材")
@@ -387,7 +392,8 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
             log("delivery", f"成本配置比例情况报告生成失败 — {exc}")
 
     client = None
-    if req.deliver_engineering and not should_stop():
+    need_engineering = req.deliver_engineering or req.deliver_assets
+    if need_engineering and not should_stop():
         log("delivery", f"AI 分镜工程图任务已启用：{out_dir / 'AI分镜工程图'}")
         from .ai_storyboard.routing import vision_client, route_label
         try:
@@ -401,13 +407,13 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
     ok = failed = 0
     if req.deliver_report or (not video_mode and req.deliver_clips):
         analysis_videos = videos
-    elif req.deliver_engineering:
+    elif need_engineering:
         analysis_videos = videos[:MAX_DELIVERY_ART_EPISODES]
     elif not video_mode:
         analysis_videos = videos
     else:
         analysis_videos = []
-    if req.deliver_engineering and len(videos) > MAX_DELIVERY_ART_EPISODES:
+    if need_engineering and len(videos) > MAX_DELIVERY_ART_EPISODES:
         log("delivery", f"AI 分镜工程图最多生成前 {MAX_DELIVERY_ART_EPISODES} 集，后续集数跳过")
     with tempfile.TemporaryDirectory(prefix="work-analysis-") as temporary:
         for i, video in enumerate(analysis_videos, start=1):
@@ -436,7 +442,7 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
                 if req.deliver_report:
                     journal.record(f"report:{i}", "report", f"第{i}集分镜报告", number=i, video=video, error="内容分析失败，报告未生成")
                 log("main", f"[{i}/{len(videos)}] {video.name}：失败 — {e}")
-                if not req.deliver_engineering or should_stop():
+                if not need_engineering or should_stop():
                     continue
                 try:
                     analysis = VideoAnalysis(video, probe_duration_seconds(video), [], [])
@@ -462,9 +468,9 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
                     log("delivery", f"{video.stem} 分镜分析报告生成失败 — {e}")
             if req.deliver_clips and not video_mode and analysis_ok:
                 _deliver_clips(video, analysis, out_dir, log, should_stop, journal=journal, number=i)
-            if req.deliver_engineering and i <= MAX_DELIVERY_ART_EPISODES and not should_stop():
+            if need_engineering and i <= MAX_DELIVERY_ART_EPISODES and not should_stop():
                 try:
-                    episode = workbench.export_episode(engineering_dir, i, video, analysis, client, log, should_stop, title=req.title)
+                    episode = workbench.export_episode(engineering_dir, i, video, analysis, client, log, should_stop, title=req.title, render=req.deliver_engineering)
                     if episode is not None:
                         episodes.append(episode)
                         record_episode(journal, i, video, episode)
@@ -497,6 +503,22 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
             journal.call("storyboard", "storyboard", "AI 分镜脚本", lambda: _deliver_ai_storyboard(req, out_dir, log, strict=True, should_stop=should_stop))
         except Exception:
             pass
+
+    if req.deliver_assets and not should_stop():
+        try:
+            from .asset_library import export_assets
+            export_assets(out_dir, log, should_stop, journal)
+        except Exception as exc:
+            log("delivery", f"资产库生成失败 — {exc}")
+
+    if req.deliver_demo_video and not should_stop():
+        try:
+            from .demo_video import export_demo
+            journal.call("demo-video", "demo-video", "工程演示视频", lambda: export_demo(
+                out_dir, req.title, videos, should_stop, log, progress), videos=videos)
+        except Exception as exc:
+            if not should_stop():
+                log("delivery", f"工程演示视频生成失败 — {exc}")
 
     return ok, failed
 

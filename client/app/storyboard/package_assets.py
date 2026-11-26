@@ -275,7 +275,7 @@ def export_poster(source, target, title, synopsis, video, log, should_stop, *, r
 
     def generate_clean_art(client, prompt_for_attempt, **kwargs):
         for attempt in range(MAX_RETRIES + 1):
-            data = generate_image(client, prompt_for_attempt(attempt), log=log, should_stop=should_stop, **kwargs)
+            data = generate_image(client, prompt_for_attempt(attempt)+'\n强制画面要求：只生成无字主题画面，不绘制任何标题、字幕、汉字、字母或水印。剧名由本地后期排版。参考图中的旧文字必须去除，保留人物身份。', log=log, should_stop=should_stop, **kwargs)
             if should_stop():
                 return None
             try:

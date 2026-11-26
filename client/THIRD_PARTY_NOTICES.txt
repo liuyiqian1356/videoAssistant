@@ -71,3 +71,18 @@ License: Apache License 2.0; see app/assets/models/LICENSE-PPHumanSeg
 Copyright (C) 2021, Shenzhen Institute of Artificial Intelligence and Robotics for Society.
 Model: human_segmentation_pphumanseg_2023mar.onnx (unchanged)
 SHA-256: 552d8a984054e59b5d773d24b9b12022b22046ceb2bbc4c9aaeaceb36a9ddf24
+
+TransNetV2 scene detection
+Copyright (c) 2020 Tomas Soucek. MIT license.
+Upstream: https://github.com/soCzech/TransNetV2
+ONNX export: https://github.com/compilons/videosteno-models/releases/tag/transnetv2-v1
+SHA256: 43d4e5c404c8ae06f8cb5a196c13bebf739381d432ddb6bd2d9d3a488e77b436
+License included in app/assets/models/LICENSE-TransNetV2.
+
+LaMa image inpainting (used for subtitle regions)
+Model source: https://huggingface.co/opencv/inpainting_lama
+Pinned revision: aee6d22f0a13e5e35af1c9a1c3afd62841fc6f3f
+Model: inpainting_lama_2025jan.onnx
+SHA256: 7df918ac3921d3daf0aae1d219776cf0dc4e4935f035af81841b40adcf74fdf2
+Apache-2.0; license included in app/assets/models/LICENSE-LaMa.
+Original project: https://github.com/advimman/lama

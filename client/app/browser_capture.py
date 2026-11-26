@@ -91,8 +91,18 @@ async function capture() {
     }
     stage = "生成 PNG";
     console.error("截图阶段：" + stage);
-    const image = await call("Page.captureScreenshot", options);
+    let screenshotTimer;
+    let image;
+    try {
+      image = await Promise.race([
+        call("Page.captureScreenshot", options),
+        new Promise((_,reject)=>{screenshotTimer=setTimeout(()=>reject(Error("浏览器生成PNG超时")),30000)})
+      ]);
+    } finally { clearTimeout(screenshotTimer); }
+    if (!image.data) throw Error("浏览器未返回PNG数据");
     fs.writeFileSync(output, Buffer.from(image.data, "base64"));
+    if (fs.statSync(output).size < 100) throw Error("浏览器PNG数据为空");
+    console.error("PNG已写入："+output);
   } finally {
     socket.close();
   }
@@ -166,7 +176,13 @@ def capture_png(url, target, should_stop, *, ready, prepare="", full_page=False)
         if should_stop():
             return False
     try:
-        return _capture_png(url, target, should_stop, ready=ready, prepare=prepare, full_page=full_page)
+        for attempt in range(2):
+            try:
+                return _capture_png(url, target, should_stop, ready=ready, prepare=prepare, full_page=full_page)
+            except Exception as error:
+                if attempt or should_stop() or not any(word in str(error) for word in ('未写出PNG', '生成PNG超时', '截图超时', '提前退出')):
+                    raise
+        return False
     finally:
         _CAPTURE_LOCK.release()
 
@@ -229,6 +245,8 @@ def _capture_png(url, target, should_stop, *, ready, prepare="", full_page=False
                     raise RuntimeError(log.read().strip() or "浏览器截图失败")
                 if should_stop():
                     return False
+                if not image_path.is_file():
+                    raise RuntimeError('浏览器截图进程结束但未写出PNG文件（可能渲染资源不足或进程中断）')
                 with Image.open(image_path) as image:
                     if image.format != "PNG" or image.width < 1472 or image.height < 1050:
                         raise RuntimeError(f"浏览器返回的 PNG 尺寸异常：{image.width}×{image.height}")
@@ -271,3 +289,122 @@ def _capture_png(url, target, should_stop, *, ready, prepare="", full_page=False
                         except subprocess.TimeoutExpired:
                             process.kill()
                             process.wait()
+
+# Deterministic page frames avoid OS screen sharing prompts and window capture.
+_RECORD = _CAPTURE[:_CAPTURE.index('    const options = {format:')]+r'''
+    const duration = Number(fullPage), fps = 12;
+    if (!(duration > 0 && duration <= 180)) throw new Error('演示时长无效');
+    const total = Math.ceil(duration * fps);
+    for (let frame = 0; frame < total; frame++) {
+      stage = '自动导览第 ' + frame + '/' + total + ' 帧';
+      await evaluate('window.demoFrame(' + (frame / fps) + ')');
+      const result = await call('Page.captureScreenshot', {format:'jpeg',quality:90,captureBeyondViewport:false});
+      if (!process.stdout.write(Buffer.from(result.data,'base64'))) {
+        await new Promise(resolve=>process.stdout.once('drain',resolve));
+      }
+      if (frame % fps === 0) console.error('DEMO_PROGRESS=' + Math.floor(frame/total*100));
+    }
+  } finally { socket.close(); }
+}
+capture().catch(error=>{ console.error('失败阶段：'+stage+'；'+error.message);process.exit(1); });
+'''
+_RECORD = _RECORD.replace('expression, returnByValue: true', 'expression, returnByValue: true, awaitPromise: true')
+_RECORD = _RECORD.replace('width: 1472, height: 1050', 'width: 1280, height: 720')
+
+
+def record_page(url, target, duration, should_stop, progress=lambda value: None):
+    """Render a source-backed automated tour as an MP4, atomically."""
+    import math
+    from .dedup.processor import probe, quality_args, ProcessingCancelled
+    from .media_tools import executable
+    target = Path(target)
+    target.parent.mkdir(parents=True,exist_ok=True)
+    while not _CAPTURE_LOCK.acquire(timeout=.2):
+        if should_stop():
+            raise ProcessingCancelled()
+    chrome = worker = encoder = None
+    try:
+        if should_stop():
+            raise ProcessingCancelled()
+        browser, node = _browser(), _node_executable()
+        with tempfile.TemporaryDirectory(prefix='.demo-',dir=target.parent,ignore_cleanup_errors=True) as folder:
+            folder = Path(folder)
+            profile = folder/'browser'
+            pending = folder/'demo.mp4'
+            with (folder/'browser.log').open('w+') as browser_log, (folder/'worker.log').open('w+') as worker_log, (folder/'encoder.log').open('w+') as encoder_log:
+                try:
+                    chrome = external_popen([browser,'--headless=new','--disable-background-networking',
+                        '--no-first-run','--no-default-browser-check','--disable-gpu','--log-level=2',
+                        '--autoplay-policy=no-user-gesture-required','--remote-debugging-port=0',
+                        f'--user-data-dir={profile}','about:blank'],env=_browser_environment(),
+                        stdin=subprocess.DEVNULL,stdout=browser_log,stderr=browser_log,**hidden_process_options())
+                    encoder = external_popen([executable('ffmpeg'),'-v','error','-nostdin','-y',
+                        '-f','image2pipe','-framerate','12','-i','pipe:0','-an','-c:v','libx264',
+                        *quality_args(6,'medium'),'-pix_fmt','yuv420p','-movflags','+faststart',str(pending)],
+                        stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=encoder_log,**hidden_process_options())
+                    worker = external_popen([node,'-e',_RECORD,'--',str(profile/'DevToolsActivePort'),url,
+                        '', 'window.demoReady === true', '', str(duration)],env=_browser_environment(),
+                        stdin=subprocess.DEVNULL,stdout=encoder.stdin,stderr=worker_log,**hidden_process_options())
+                    deadline = time.monotonic()+max(180,duration*12)
+                    while worker.poll() is None:
+                        if should_stop():
+                            raise ProcessingCancelled()
+                        if chrome.poll() is not None:
+                            raise RuntimeError(f'演示录制浏览器退出，退出码 {chrome.returncode}')
+                        if encoder.poll() is not None:
+                            raise RuntimeError(f'演示视频编码器提前退出，退出码 {encoder.returncode}')
+                        if time.monotonic()>deadline:
+                            raise RuntimeError('工程演示录制超时')
+                        worker_log.flush()
+                        worker_log.seek(0)
+                        lines = worker_log.read().splitlines()
+                        values = [line.split('=',1)[1] for line in lines if line.startswith('DEMO_PROGRESS=')]
+                        if values:
+                            progress(int(values[-1]))
+                        time.sleep(.25)
+                    if worker.returncode:
+                        raise RuntimeError('工作台自动导览失败')
+                    encoder.stdin.close()
+                    while encoder.poll() is None:
+                        if should_stop():
+                            raise ProcessingCancelled()
+                        if time.monotonic()>deadline:
+                            raise RuntimeError('工程演示编码超时')
+                        time.sleep(.15)
+                    if encoder.returncode:
+                        raise RuntimeError('工程演示视频编码失败')
+                    info = probe(pending)
+                    expected = math.ceil(duration*12)/12
+                    if (info['width'],info['height']) != (1280,720) or abs(info['duration']-expected)>.3:
+                        raise RuntimeError(f'演示视频校验失败：预期 {expected:.2f} 秒，实际 {info}')
+                    if should_stop():
+                        raise ProcessingCancelled()
+                    pending.replace(target)
+                    progress(100)
+                except Exception as error:
+                    if not isinstance(error,ProcessingCancelled):
+                        details = []
+                        for name,stream in [('browser',browser_log),('workbench',worker_log),('encoder',encoder_log)]:
+                            stream.flush();stream.seek(0)
+                            details.append(name+': '+stream.read()[-5000:])
+                        diagnostic = target.with_suffix('.errors.log')
+                        diagnostic.write_text(str(error)+'\n'+'\n'.join(details),encoding='utf-8')
+                        detail = '\n'.join(details)[-3500:]
+                        raise RuntimeError(f'{error} — {detail}；诊断：{diagnostic}') from error
+                    raise
+                finally:
+                    for process in (worker,encoder,chrome):
+                        if process and process.poll() is None:
+                            process.terminate()
+                            try:
+                                process.wait(timeout=3)
+                            except subprocess.TimeoutExpired:
+                                process.kill();process.wait()
+                    if encoder and encoder.stdin and not encoder.stdin.closed:
+                        try:
+                            encoder.stdin.close()
+                        except OSError:
+                            pass
+    finally:
+        _CAPTURE_LOCK.release()
+    return target

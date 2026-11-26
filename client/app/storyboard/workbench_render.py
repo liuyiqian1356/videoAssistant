@@ -48,6 +48,11 @@ def render_episode_png(episode, root, target, should_stop=lambda: False):
                   for key, name in FIELDS.items() if key not in ("novel_text", "character_asset")]
         side = [(name, _wrap(details.get(key), body, columns[2] - 32))
                 for key, name in (("novel_text", "剧情描述"), ("character_asset", "角色资产"))]
+        bound = shot.get('assetReferences', [])
+        if bound:
+            states = {'complete':'已生成并核对', 'uploaded':'上传参考', 'pending':'原片参考', 'failed':'生成未完成', 'missing':'已缺失'}
+            side.append(('镜头绑定资产', _wrap('\n'.join(
+                a['name']+' · '+states.get(a.get('status'), '参考') for a in bound), body, columns[2]-32)))
         title_height = 31 * len(_wrap(details.get("segment_title"), heading, 540))
         height = max(650, 64 + title_height + sum(34 + len(lines) * 24 for _, lines in middle),
                      30 + sum(38 + len(lines) * 24 for _, lines in side))

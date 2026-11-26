@@ -16,6 +16,7 @@ from .ai_storyboard_panel import AIStoryboardFrame
 from .cost_report_panel import CostReportFrame
 from .fixed_slice_panel import FixedSlicePanel
 from .fablecut_panel import FableCutPanel
+from .project_panel import ProjectPanel
 from .source_scan_panel import SourceScanPanel
 from .poster_panel import PosterPanel
 from .work_panel import WorkPanel
@@ -129,6 +130,7 @@ class Shell(ttk.Frame):
             ]),
             ("独立创作", [
                 ("fablecut", "多轨视频剪辑", lambda p: FableCutPanel(p)),
+                ("project", "制作工作台", lambda p: ProjectPanel(p)),
                 ("storyboard", "AI 分镜创作", lambda p: _plain(AIStoryboardFrame)(p, "AI 分镜创作")),
                 ("poster", "独立海报生成", lambda p: PosterPanel(p)),
                 ("fixed_slice", "固定时长切片", lambda p: FixedSlicePanel(p)),

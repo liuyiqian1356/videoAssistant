@@ -53,14 +53,19 @@ class VideoSettings:
     deinterlace: str = "auto"
     bitrate_mbps: float = 6.0
     encoder_preset: str = "medium"
+    encoder_mode: str = "auto"
+    subtitle_temporal: bool = True
     auto_quality: bool = True
+    erase_subtitles: bool = False
+    subtitle_top: float = 60.0
+    subtitle_bottom: float = 98.0
     merge_full_series: bool = False
     long_video_segment_minutes: int = 10
 
     def validate(self) -> None:
         values = (self.trim_head, self.trim_tail, self.speed, self.crop_percent,
                   self.brightness, self.contrast, self.saturation, self.denoise,
-                  self.sharpen, self.gamma, self.bitrate_mbps)
+                  self.sharpen, self.gamma, self.bitrate_mbps, self.subtitle_top, self.subtitle_bottom)
         if not all(math.isfinite(x) for x in values):
             raise ValueError("视频参数必须是有限数值")
         if not (0 <= self.trim_head <= 600 and 0 <= self.trim_tail <= 600):
@@ -81,6 +86,8 @@ class VideoSettings:
             raise ValueError("暗部提亮必须为 0.8～1.3")
         if not (4.2 <= self.bitrate_mbps <= 100):
             raise ValueError("视频码率必须为 4.2～100 Mbps（预留余量保证至少 4 Mbps）")
+        if not isinstance(self.erase_subtitles, bool) or not (0 <= self.subtitle_top < self.subtitle_bottom <= 100):
+            raise ValueError("字幕识别区域应满足 0 ≤ 顶部 < 底部 ≤ 100%")
         if not isinstance(self.auto_quality, bool):
             raise ValueError("自动画质开关无效")
         if not isinstance(self.merge_full_series, bool):
@@ -89,6 +96,8 @@ class VideoSettings:
             raise ValueError("长视频分段时长必须为 2～180 分钟")
         if self.deinterlace not in {"auto", "off", "on"}:
             raise ValueError("去隔行模式无效")
+        if self.encoder_mode not in {"auto", "cpu"} or not isinstance(self.subtitle_temporal,bool):
+            raise ValueError("编码设备或字幕时序开关无效")
         if self.encoder_preset not in {"fast", "medium", "slow"}:
             raise ValueError("编码速度无效")
         if self.fps != 0 and not (isinstance(self.fps, int) and 25 <= self.fps <= 30):
@@ -207,42 +216,72 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
         command += ["-progress", str(progress_path), "-stats_period", "0.25"]
     command += ["-movflags", "+faststart", str(staged)]
     expected = remaining / settings.speed
-    progress_offset = last_percent = 0
-    try:
+    def run(command):
+        progress_offset = last_percent = 0
+        progress_path.unlink(missing_ok=True)
         with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errors:
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors,
                                        **hidden_process_options())
-            while process.poll() is None:
-                if should_stop():
+            try:
+                while process.poll() is None:
+                    if should_stop():
+                        process.terminate()
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait()
+                        raise ProcessingCancelled()
+                    if on_progress and progress_path.exists():
+                        with progress_path.open("rb") as updates:
+                            updates.seek(progress_offset)
+                            for line in updates:
+                                if not line.endswith(b"\n"):
+                                    break
+                                progress_offset += len(line)
+                                key, _, value = line.strip().partition(b"=")
+                                if key == b"out_time_us" and value.lstrip(b"-").isdigit():
+                                    percent = min(99, int(int(value) / (expected * 10_000)))
+                                    if percent > last_percent:
+                                        last_percent = percent
+                                        on_progress(int(percent*.65) if settings.erase_subtitles else percent)
+                    time.sleep(0.15)
+            finally:
+                if process.poll() is None:
                     process.terminate()
                     try:
                         process.wait(timeout=5)
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
-                    raise ProcessingCancelled()
-                if on_progress and progress_path.exists():
-                    with progress_path.open("rb") as updates:
-                        updates.seek(progress_offset)
-                        for line in updates:
-                            if not line.endswith(b"\n"):
-                                break
-                            progress_offset += len(line)
-                            key, _, value = line.strip().partition(b"=")
-                            if key == b"out_time_us" and value.lstrip(b"-").isdigit():
-                                percent = min(99, int(int(value) / (expected * 10_000)))
-                                if percent > last_percent:
-                                    last_percent = percent
-                                    on_progress(percent)
-                time.sleep(0.15)
             if process.returncode:
                 errors.seek(0)
                 raise RuntimeError(errors.read()[-2000:].strip() or f"FFmpeg 退出码 {process.returncode}")
+
+    def validate():
         rendered = probe(staged)
         if abs(rendered["duration"] - expected) > max(0.6, expected * 0.03):
             raise RuntimeError(f"输出时长异常：预期 {expected:.2f} 秒，实际 {rendered['duration']:.2f} 秒")
         if info["has_audio"] and not rendered["has_audio"]:
             raise RuntimeError("输出缺少音轨")
+        if (rendered['width'],rendered['height']) != (info['width']//2*2,info['height']//2*2):
+            raise RuntimeError("输出分辨率与预期不一致")
+        return rendered
+
+    try:
+        from .encoding import encode
+        encode(command, run, validate, mode=settings.encoder_mode, preset=settings.encoder_preset,
+               size=(info["width"]//2*2, info["height"]//2*2), should_stop=should_stop, log=on_log)
+        if settings.erase_subtitles:
+            from ..subtitle_erase.engine import erase_video
+            repaired = staged.with_name(staged.stem + '.clean.mp4')
+            try:
+                erase_video(staged, repaired, settings, should_stop, on_log,
+                            lambda value: on_progress(65+int(value*.34)) if on_progress else None,
+                            destination.with_suffix('.subtitle-report.json'))
+                os.replace(repaired, staged)
+            finally:
+                repaired.unlink(missing_ok=True)
         os.replace(staged, destination)
         if on_progress:
             on_progress(100)

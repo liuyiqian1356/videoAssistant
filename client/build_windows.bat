@@ -42,6 +42,7 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed --name "%APP_NAME
   --collect-data app.jianying ^
   --add-data "app\assets\models;app/assets/models" ^
   --add-data "app\assets\fonts;app/assets/fonts" ^
+  --add-data "app\assets\demo_workbench.html;app/assets" ^
   --add-data "vendor\chromium\win64;chromium" ^
   --add-data "server_url.txt:." ^
   launcher.py

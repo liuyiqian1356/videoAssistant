@@ -9,7 +9,7 @@ from PIL import Image
 from app.ai_storyboard.providers import ChatClient, ProviderError
 from app.storyboard.vision_analysis import analyze_shot, VisionAnalysisFailed
 from app.storyboard import workbench
-from app.storyboard.models import VideoAnalysis
+from app.storyboard.models import VideoAnalysis, Scene
 from app.delivery_repair import Journal, record_episode, save_analysis, repair_pending
 from app.works import WorkRequest
 
@@ -66,7 +66,7 @@ class VisionRetryTests(unittest.TestCase):
             base=Path(folder);source=base/'input';source.mkdir();video=source/'1.mp4';video.write_bytes(b'video')
             out=base/'output'/'新作品';out.mkdir(parents=True)
             journal=Journal(out/'.delivery-state.json',WorkRequest(source,out.parent,'新作品',generated_synopsis='简介'))
-            analysis=VideoAnalysis(video,3,[],[]);client=Client()
+            analysis=VideoAnalysis(video,3,[Scene(0,0,1.5),Scene(1,1.5,3)],[]);client=Client()
             def frame(_video,target,_at):Image.new('RGB',(32,18)).save(target)
             def capture(_url,target,*args,**kwargs):Image.new('RGB',(32,18)).save(target);return True
             with patch.object(workbench,'extract_frame',side_effect=frame),patch.object(workbench,'capture_png',side_effect=capture):

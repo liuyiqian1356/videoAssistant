@@ -25,29 +25,45 @@ FIELDS = {
 }
 
 
-def export_episode(root, number, video, analysis, client, log, should_stop, *, title="", previous=None):
+def scene_spans(analysis):
+    """Cover the complete source timeline; merge sub-0.5s detector flicker."""
+    duration = analysis.duration
+    if duration <= 0:
+        raise ValueError("无有效视频时长")
+    boundaries = [0.0]
+    for scene in sorted(analysis.scenes, key=lambda row: row.start):
+        value = float(scene.start)
+        if value-boundaries[-1] >= .5 and duration-value >= .5:
+            boundaries.append(value)
+    boundaries.append(duration)
+    return list(zip(boundaries, boundaries[1:]))
+
+
+def export_episode(root, number, video, analysis, client, log, should_stop, *, title="", previous=None, render=True):
     with video.open("rb") as source:
         fingerprint = hashlib.file_digest(source, "sha256").hexdigest()
     folder = f"episode-{number:04d}"
     duration = analysis.duration
     shots = []
-    for index, percent in enumerate((25, 75), start=1):
+    spans = scene_spans(analysis)
+    layout = hashlib.sha256(json.dumps(spans).encode()).hexdigest()[:12]
+    for index, (start, end) in enumerate(spans, start=1):
+        anchor = (start + end) / 2
+        percent = round(anchor / duration * 100, 2)
         if should_stop():
             return None
-        anchor = duration * percent / 100
-        start, end = max(0, anchor - 2), min(duration, anchor + 2)
-        cache = root / "cache" / folder / fingerprint[:20] / f"shot-{index}"
+        cache = root / "cache" / folder / fingerprint[:20] / layout / f"shot-{index}"
         cache.mkdir(parents=True, exist_ok=True)
 
         frames = {"preview": anchor, "reference-start": start,
                   "reference-action-a": start + (end - start) / 3,
                   "reference-action-b": start + (end - start) * 2 / 3,
-                  "reference-end": end}
+                  "reference-end": max(start, end - min(.15, (end-start)/4))}
         for name, time in frames.items():
             if should_stop():
                 return None
             if not (cache / f"{name}.jpg").is_file():
-                extract_frame(video, cache / f"{name}.jpg", min(time, max(0, duration - 0.05)))
+                extract_frame(video, cache / f"{name}.jpg", min(time, max(0, duration - 0.25)))
         evidence = " ".join(dict.fromkeys(
             scene.ocr_text.strip() for scene in analysis.scenes
             if scene.start < end and scene.end > start and scene.ocr_text.strip()
@@ -68,14 +84,15 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
             "analysis": details, "metrics": {},
         })
 
-    if previous and previous.get("sourceFingerprint") == fingerprint:
+    if previous and previous.get("sourceFingerprint") == fingerprint and previous.get("layoutVersion") == 2:
         old_shots = {s["index"]: s for s in previous["shots"]}
         for shot in shots:
             old = old_shots.get(shot["index"], {})
-            if old.get("analysisStatus") == "complete":
+            if (old.get("analysis") and old.get("startMs") == shot["startMs"]
+                    and old.get("endMs") == shot["endMs"]):
                 shot["analysis"] = old["analysis"]
-                shot["analysisStatus"] = "complete"
-                for field in ("analysisRoute", "analysisAttempts"):
+                shot["analysisStatus"] = old.get("analysisStatus", "unavailable")
+                for field in ("analysisRoute", "analysisAttempts", "promptEdited", "promptUpdatedAt", "analysisError"):
                     if field in old:
                         shot[field] = old[field]
 
@@ -123,13 +140,25 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
     if should_stop():
         return None
     episode = {
-        "episode": number, "workTitle": title, "sourcePath": video.name, "sourceFingerprint": fingerprint,
+        "layoutVersion": 2, "episode": number, "workTitle": title, "sourcePath": video.name, "sourceFile": str(video.resolve()), "sourceFingerprint": fingerprint,
         "durationMs": round(duration * 1000), "segmentTitle": shots[0]["analysis"]["segment_title"],
         "shots": shots,
     }
+    from ..project_store import apply_edits
+    output_root = root.parent.parent if root.name == 'demo-project' else root.parent
+    episode['projectRootRelative'] = '../..' if root.name == 'demo-project' else '..'
+    apply_edits(episode, output_root)
+    if not render:
+        page = root / 'render' / folder / 'page.html'
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text(_episode_html(episode), encoding='utf-8')
+        return episode
     page = root / "render" / folder / "page.html"
     page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text(_episode_html(episode), encoding="utf-8")
+    print_episode = dict(episode, shots=episode["shots"][:12], totalShotCount=len(episode["shots"]))
+    if len(episode["shots"]) > 12:
+        log("delivery", f"第{number}集共 {len(episode['shots'])} 个镜头，网页和工作台保存全部，PNG 展示前12个")
+    page.write_text(_episode_html(print_episode), encoding="utf-8")
     png = page.with_name("master.png")
     rendered = False
     try:
@@ -157,7 +186,7 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
     except Exception as exc:
         log("delivery", f"{video.name}：浏览器渲染失败，改用本地工程图渲染 — {exc}")
         from .workbench_render import render_episode_png
-        rendered = render_episode_png(episode, root, png, should_stop)
+        rendered = render_episode_png(print_episode, root, png, should_stop)
         episode["renderBackend"] = "local"
         episode["renderError"] = str(exc)
     if rendered and not should_stop():
@@ -168,6 +197,7 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
             staged.replace(published)
         episode["renderPath"] = png.relative_to(root).as_posix()
         log("delivery", f"{video.name}：工程图 PNG 已生成：{published}")
+    page.write_text(_episode_html(episode), encoding="utf-8")
     if should_stop():
         return None
     if not rendered:
@@ -188,12 +218,20 @@ def _episode_html(episode):
             f"<dt>{label}</dt><dd>{html.escape(details[key] or '—')}</dd>"
             for key, label in FIELDS.items() if key not in {"novel_text", "character_asset"}
         )
+        assets_html = ''
+        for asset in shot.get('assetReferences', []):
+            path = asset.get('imagePath', '')
+            state = {'complete':'已生成并核对', 'uploaded':'上传参考', 'pending':'原片参考', 'failed':'生成未完成', 'missing':'已缺失'}.get(asset.get('status'), '参考')
+            image = (f'<img src="../../{quote(episode.get("projectRootRelative", "..")+"/"+path)}" alt="资产参考">' if path else '')
+            assets_html += f'<figure>{image}<figcaption>{html.escape(asset["name"])} · {state}</figcaption></figure>'
         cards.append(f'''<article data-shot="{shot['index']}">
 <section><img class="preview" src="../../{preview}" alt="镜头预览"><h3>四宫格参考</h3><div class="grid">{grid}</div></section>
 <section><h2>{html.escape(details["segment_title"])}</h2>
 <p>{shot["startMs"] / 1000:.2f}–{shot["endMs"] / 1000:.2f} 秒 · {shot["anchorPercent"]}% 取样</p><dl>{rows}</dl></section>
 <aside><h3>剧情描述</h3><p>{html.escape(details["novel_text"] or '—')}</p>
-<h3>角色资产</h3><p>{html.escape(details["character_asset"] or '—')}</p></aside></article>''')
+<h3>角色资产</h3><p>{html.escape(details["character_asset"] or '—')}</p><h3>镜头绑定资产</h3><div class="grid">{assets_html or '未绑定资产'}</div></aside></article>''')
+    overview_note = (f'<p>PNG 概览展示前12个镜头，共 {episode["totalShotCount"]} 个；完整分镜请查看网页或制作工作台。</p>'
+                     if episode.get('totalShotCount', 0) > 12 else '')
     episode_data = json.dumps(episode, ensure_ascii=False).replace("<", "\\u003c")
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -211,7 +249,7 @@ aside{{background:#0b1422;border-radius:7px;padding:14px}} aside p{{white-space:
 @media(max-width:800px){{article{{grid-template-columns:1fr}}}}
 {TOOLBAR_CSS}
 </style></head><body>{toolbar_html(episode)}
-<main id="storyboard-view" class="view-panel">{''.join(cards)}</main>{extra_panels(episode)}
+<main id="storyboard-view" class="view-panel">{overview_note}{''.join(cards)}</main>{extra_panels(episode)}
 <script type="application/json" id="episode-data">{episode_data}</script>
 <script>{TOOLBAR_SCRIPT}</script></body></html>'''
 

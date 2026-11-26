@@ -142,7 +142,8 @@ class FixedSlicePanel(ttk.Frame):
                 try:
                     output_paths = slice_video(path, Path(output), seconds, prefix, category,
                                                self.stop_event.is_set,
-                                               lambda piece: self.events.put(("log", f"已生成：{piece}")))
+                                               lambda piece: self.events.put(("log", f"已生成：{piece}")),
+                                               on_log=lambda message:self.events.put(("log",message)))
                     succeeded += 1
                     pieces += len(output_paths)
                 except ProcessingCancelled:

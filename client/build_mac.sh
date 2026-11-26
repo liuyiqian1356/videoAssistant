@@ -33,6 +33,7 @@ pyinstaller --noconfirm --windowed --name "$APP_NAME" \
   --collect-data app.jianying \
   --add-data "app/assets/models:app/assets/models" \
   --add-data "app/assets/fonts:app/assets/fonts" \
+  --add-data "app/assets/demo_workbench.html:app/assets" \
   --add-data "vendor/fablecut/editor:fablecut" \
   --add-data "vendor/fablecut/VERSION.json:fablecut" \
   --add-binary "vendor/fablecut/node/node:fablecut-node" \

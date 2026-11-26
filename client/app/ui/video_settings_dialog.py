@@ -23,6 +23,7 @@ FIELDS = (
     ("bitrate_mbps", "视频码率（Mbps，最低 4.2）"),
     ("encoder_preset", "编码速度 / 压缩效率"),
     ("fps", "输出帧率（0 保留原帧率）"),
+    ("encoder_mode", "编码设备"),
 )
 
 
@@ -36,11 +37,26 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
     frame.pack(fill="both", expand=True)
     choices = {
         "deinterlace": {"auto": "自动（仅处理标记隔行的帧）", "off": "关闭", "on": "强制去梳齿"},
+        "encoder_mode": {"auto": "自动（硬件优先，失败回退CPU）", "cpu": "CPU（libx264）"},
         "encoder_preset": {"fast": "快速", "medium": "均衡（推荐）", "slow": "精细（更慢）"},
     }
     auto_var = tk.BooleanVar(value=(current or PRESETS[mode]).auto_quality)
     ttk.Checkbutton(frame, text="自动检测画质（逐集抽帧，自动设置降噪、锐化、亮度、色彩与码率）",
                     variable=auto_var).grid(row=9, column=0, columnspan=4, sticky="w", pady=(10, 0))
+    erase_var = tk.BooleanVar(value=(current or PRESETS[mode]).erase_subtitles)
+    top_var = tk.StringVar(value=str((current or PRESETS[mode]).subtitle_top))
+    bottom_var = tk.StringVar(value=str((current or PRESETS[mode]).subtitle_bottom))
+    subtitles = ttk.Frame(frame)
+    subtitles.grid(row=10, column=0, columnspan=4, sticky="ew", pady=(10,0))
+    ttk.Checkbutton(subtitles, text="整片字幕擦除（本地 AI，处理较慢）", variable=erase_var).pack(side="left")
+    ttk.Label(subtitles, text="识别区域：距顶部").pack(side="left", padx=(12,0))
+    ttk.Entry(subtitles, textvariable=top_var, width=5).pack(side="left")
+    ttk.Label(subtitles, text="% 至").pack(side="left")
+    ttk.Entry(subtitles, textvariable=bottom_var, width=5).pack(side="left")
+    ttk.Label(subtitles, text="%；仅擦除区域内识别到的文字").pack(side="left")
+    temporal_var = tk.BooleanVar(value=(current or PRESETS[mode]).subtitle_temporal)
+    ttk.Checkbutton(frame,text="字幕时序稳定（运动补偿，减少闪烁；切镜和字幕变化时自动重置）",
+                    variable=temporal_var).grid(row=11,column=0,columnspan=4,sticky="w",pady=(8,0))
     preset_var = tk.StringVar(value="自定义")
     ttk.Label(frame, text="画质方案").grid(row=0, column=0, sticky="w")
     selector = ttk.Combobox(frame, textvariable=preset_var, state="readonly", width=28,
@@ -60,6 +76,10 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
 
     def fill(settings: VideoSettings):
         auto_var.set(settings.auto_quality)
+        erase_var.set(settings.erase_subtitles)
+        temporal_var.set(settings.subtitle_temporal)
+        top_var.set(str(settings.subtitle_top))
+        bottom_var.set(str(settings.subtitle_bottom))
         for field, _label in FIELDS:
             value = getattr(settings, field)
             variables[field].set(choices[field][value] if field in choices else str(value))
@@ -82,13 +102,14 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
     ttk.Label(frame, text="自动检测开启时覆盖下方画质参数；需要手动调整时请关闭。\n先降噪，再提亮调色，最后温和锐化。降噪过强会涂抹细节，锐化过强会出现白边。\n"
               "自动去梳齿依赖视频隔行标记；标记不正确时可选强制。真实运动拖影无法靠锐化恢复。\n"
               "6 Mbps 约 45 MB / 分钟（另计音频）；高清高帧率素材可提高码率。",
-              foreground="#64748b", wraplength=780).grid(row=10, column=0, columnspan=4, sticky="w", pady=(14, 0))
+              foreground="#64748b", wraplength=780).grid(row=12, column=0, columnspan=4, sticky="w", pady=(14, 0))
     result = None
 
     def save():
         nonlocal result
         try:
-            values = {"auto_quality": auto_var.get()}
+            values = {"auto_quality": auto_var.get(), "erase_subtitles": erase_var.get(),
+                      "subtitle_temporal": temporal_var.get(), "subtitle_top": float(top_var.get()), "subtitle_bottom": float(bottom_var.get())}
             for field, _ in FIELDS:
                 raw = variables[field].get()
                 if field in choices:
@@ -104,7 +125,7 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
         window.destroy()
 
     buttons = ttk.Frame(frame)
-    buttons.grid(row=11, column=0, columnspan=4, sticky="ew", pady=(14, 0))
+    buttons.grid(row=13, column=0, columnspan=4, sticky="ew", pady=(14, 0))
     ttk.Button(buttons, text="恢复默认", command=lambda: fill(PRESETS[mode])).pack(side="left")
     ttk.Button(buttons, text="取消", command=window.destroy).pack(side="right")
     ttk.Button(buttons, text="保存", command=save).pack(side="right", padx=8)

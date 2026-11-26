@@ -28,15 +28,15 @@ def analyze_video(
             on_progress(msg)
 
     report("检测场景切换…")
-    scenes = detect_scenes(video_path, threshold=scene_threshold)
+    scenes = detect_scenes(video_path, threshold=scene_threshold, on_progress=report)
 
     report(f"抓取关键帧并做 OCR（{len(scenes)} 个场景）…")
     fill_frames_and_ocr(video_path, scenes, frames_dir)
 
     transcript = []
     if include_transcript:
-        report("转写音频字幕（本地 Whisper，首次运行需要下载模型）…")
-        transcript = transcript_mod.transcribe(video_path, model_size=whisper_model_size)
+        report("转写音频字幕（优先使用本地 Whisper 模型）…")
+        transcript = transcript_mod.transcribe(video_path, model_size=whisper_model_size, on_progress=report)
 
     report("完成")
     duration = probe_duration_seconds(video_path)

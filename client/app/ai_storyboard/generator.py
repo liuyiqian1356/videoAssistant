@@ -4,6 +4,7 @@ parse the result into Scene/Storyboard objects.
 from __future__ import annotations
 
 import json
+import ast
 import re
 
 from .models import Scene, Storyboard
@@ -28,6 +29,16 @@ def _extract_json(text: str) -> dict:
     try:
         return json.loads(match.group(0))
     except json.JSONDecodeError as e:
+        # Some providers emit Python-style dictionaries or trailing commas.
+        # literal_eval never executes code; accept only an object and leave
+        # domain/schema validation to the caller.
+        try:
+            repaired = re.sub(r",\s*([}\]])", r"\1", match.group(0))
+            try: value = json.loads(repaired)
+            except json.JSONDecodeError: value = ast.literal_eval(repaired)
+            if isinstance(value, dict): return value
+        except (ValueError, SyntaxError, TypeError, RecursionError):
+            pass
         raise ProviderError(f"AI 返回的 JSON 无法解析：{e}；原始内容：{text[:300]}") from e
 
 

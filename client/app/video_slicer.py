@@ -35,7 +35,8 @@ def _available(path: Path) -> Path:
 def slice_video(source: Path, output_root: Path, seconds: float,
                 prefix: str = "片段", category: str = "分镜",
                 should_stop: Callable[[], bool] = lambda: False,
-                on_piece: Callable[[Path], None] = lambda _path: None, *, reuse_existing=False) -> list[Path]:
+                on_piece: Callable[[Path], None] = lambda _path: None, *, reuse_existing=False,
+                encoder_mode="auto", on_log=lambda _message: None) -> list[Path]:
     if not math.isfinite(seconds) or not 0.5 <= seconds <= 10800:
         raise ValueError("切片时长必须在 0.5～10800 秒之间")
     info = probe(source)
@@ -56,7 +57,7 @@ def slice_video(source: Path, output_root: Path, seconds: float,
         if reuse_existing and destination.is_file():
             try:
                 existing = probe(destination)
-                if abs(existing["duration"] - length) <= .15 and existing["width"] > 0:
+                if abs(existing["duration"] - length) <= .15 and existing["width"] > 0 and existing.get("bit_rate",0)>=4_000_000:
                     pieces.append(destination)
                     on_piece(destination)
                     continue
@@ -73,28 +74,42 @@ def slice_video(source: Path, output_root: Path, seconds: float,
                    "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264",
                    *quality_args(max(6, info.get("bit_rate", 0) / 1_000_000)), "-pix_fmt", "yuv420p",
                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(staged)]
-        try:
+        def run(command):
             with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errors:
                 process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors,
                                            **hidden_process_options())
-                while process.poll() is None:
-                    if should_stop():
+                try:
+                    while process.poll() is None:
+                        if should_stop():
+                            raise ProcessingCancelled()
+                        time.sleep(0.15)
+                finally:
+                    if process.poll() is None:
                         process.terminate()
                         try:
                             process.wait(timeout=5)
                         except subprocess.TimeoutExpired:
                             process.kill()
                             process.wait()
-                        raise ProcessingCancelled()
-                    time.sleep(0.15)
                 if process.returncode:
                     errors.seek(0)
                     raise RuntimeError(errors.read()[-2000:].strip() or f"FFmpeg 退出码 {process.returncode}")
+
+        def validate():
             actual = probe(staged)
             if abs(actual["duration"] - length) > max(0.35, length * 0.03):
                 raise RuntimeError(f"切片时长异常：{destination.name}")
             if info["has_audio"] and not actual["has_audio"]:
                 raise RuntimeError(f"切片缺少音轨：{destination.name}")
+            if (actual['width'],actual['height']) != (info['width']//2*2,info['height']//2*2):
+                raise RuntimeError(f"素材分辨率异常：{destination.name}")
+            return actual
+
+        try:
+            from .dedup.encoding import encode
+            encode(command, run, validate, mode=encoder_mode,
+                   size=(info["width"]//2*2,info["height"]//2*2),
+                   should_stop=should_stop,log=on_log)
             os.replace(staged, destination)
             pieces.append(destination)
             on_piece(destination)

@@ -47,6 +47,8 @@ class WorkPanel(ttk.Frame):
         self.poster_var = tk.BooleanVar(value=True)
         self.engineering_var = tk.BooleanVar(value=True)
         self.editor_capture_var = tk.BooleanVar(value=True)
+        self.demo_video_var = tk.BooleanVar(value=False)
+        self.assets_var = tk.BooleanVar(value=False)
         self.merge_episodes_var = tk.BooleanVar(value=False)
         self.merge_group_size_var = tk.StringVar(value="2")
         self.video_settings = settings_store.load()
@@ -164,6 +166,8 @@ class WorkPanel(ttk.Frame):
             ("交付海报（JPG）", "交付海报", self.poster_var),
             ("分镜工程图（网页＋PNG）", "分镜工程图", self.engineering_var),
             ("剪辑器截图（PNG）", "剪辑器截图", self.editor_capture_var),
+            ("工程演示视频（MP4）", "工程演示视频", self.demo_video_var),
+            ("资产库与独立设定图（AI）", "资产库与设定图", self.assets_var),
         )
         for i, (text, _, var) in enumerate(delivery_options):
             check = ttk.Checkbutton(card, text=text, variable=var, style="Card.TCheckbutton")
@@ -171,9 +175,9 @@ class WorkPanel(ttk.Frame):
             check.grid(row=7 + row, column=column, sticky="w", pady=1)
             self._delivery_checks.append(check)
         self.slice_check = self._delivery_checks[2]
-        self.editor_capture_check = self._delivery_checks[-1]
+        self.editor_capture_check = self._delivery_checks[6]
         self.merge_frame = ttk.Frame(card, style="Card.TFrame")
-        self.merge_frame.grid(row=11, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.merge_frame.grid(row=12, column=0, columnspan=2, sticky="w", pady=(6, 0))
         self.merge_group_frame = ttk.Frame(self.merge_frame, style="Card.TFrame")
         self.merge_group_frame.pack(side="top", anchor="w")
         ttk.Checkbutton(self.merge_group_frame, text="合并集数", variable=self.merge_episodes_var,
@@ -193,15 +197,15 @@ class WorkPanel(ttk.Frame):
         self.long_segment_box.pack(side="left", padx=(8, 0))
         ttk.Label(self.full_series_frame, text="分钟 / 段", style="Card.TLabel").pack(side="left", padx=(3, 0))
         self.cost_template_label = ttk.Label(card, text="成本配置报告模板（可选）", style="Muted.TLabel")
-        self.cost_template_label.grid(row=12, column=0, columnspan=2, sticky="w", pady=(8, 2))
+        self.cost_template_label.grid(row=13, column=0, columnspan=2, sticky="w", pady=(8, 2))
         template_row = ttk.Frame(card, style="Card.TFrame")
         self.cost_template_row = template_row
-        template_row.grid(row=13, column=0, columnspan=2, sticky="ew")
+        template_row.grid(row=14, column=0, columnspan=2, sticky="ew")
         template_row.grid_columnconfigure(0, weight=1)
         ttk.Entry(template_row, textvariable=self.cost_template_var, state="readonly").grid(row=0, column=0, sticky="ew")
         ttk.Button(template_row, text="上传模板…", command=self.choose_cost_template).grid(row=0, column=1, padx=(6, 0))
         hint = ttk.Label(card, textvariable=self.mode_hint_var, style="Muted.TLabel", wraplength=340)
-        hint.grid(row=14, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        hint.grid(row=15, column=0, columnspan=2, sticky="w", pady=(8, 0))
         full_label_width = max(check.winfo_reqwidth() for check in self._delivery_checks)
 
         def fit_labels(width):
@@ -216,7 +220,7 @@ class WorkPanel(ttk.Frame):
         card.bind("<Configure>", lambda event: fit_labels(event.width))
         self.task_var.trace_add("write", lambda *_: fit_labels(card.winfo_width()))
         self.video_settings_btn = ttk.Button(card, text="视频处理设置…", command=self.edit_video_settings)
-        self.video_settings_btn.grid(row=15, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.video_settings_btn.grid(row=16, column=0, columnspan=2, sticky="w", pady=(8, 0))
         return card
 
     def _sync_task_type(self):
@@ -233,7 +237,7 @@ class WorkPanel(ttk.Frame):
         mode = self.mode_var.get()
         video_mode = mode in VIDEO_MODES
         show_delivery = self.task_var.get() in (works.TASK_ANALYSIS, works.TASK_VIDEO)
-        for widget in (self.delivery_separator, self.delivery_label, *self._delivery_checks[:-1]):
+        for widget in (self.delivery_separator, self.delivery_label, *(check for check in self._delivery_checks if check is not self.editor_capture_check)):
             widget.grid() if show_delivery else widget.grid_remove()
         self.editor_capture_check.grid() if video_mode else self.editor_capture_check.grid_remove()
         self._sync_merge_controls()
@@ -440,6 +444,8 @@ class WorkPanel(ttk.Frame):
                 deliver_poster=self.poster_var.get(),
                 deliver_engineering=self.engineering_var.get(),
                 deliver_editor_capture=self.editor_capture_var.get(),
+                deliver_demo_video=self.demo_video_var.get(),
+                deliver_assets=self.assets_var.get(),
                 cost_template_path=Path(self.cost_template_var.get()) if self.cost_template_var.get() else None,
                 video_settings=dataclasses.replace(
                     self.video_settings.get(mode, works.PRESETS.get(mode, works.PRESETS[works.MODE_SMART_DEDUP])),
