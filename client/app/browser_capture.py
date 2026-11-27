@@ -312,6 +312,14 @@ _RECORD = _RECORD.replace('expression, returnByValue: true', 'expression, return
 _RECORD = _RECORD.replace('width: 1472, height: 1050', 'width: 1280, height: 720')
 
 
+
+def _runtime_log(path):
+    # Node/Chromium/FFmpeg write UTF-8 bytes directly to these file descriptors.
+    # Never let Windows choose GBK; tolerate a partial character while polling
+    # a live writer and preserve diagnostics even for unexpected native bytes.
+    return Path(path).open('w+', encoding='utf-8', errors='replace')
+
+
 def record_page(url, target, duration, should_stop, progress=lambda value: None):
     """Render a source-backed automated tour as an MP4, atomically."""
     import math
@@ -331,7 +339,7 @@ def record_page(url, target, duration, should_stop, progress=lambda value: None)
             folder = Path(folder)
             profile = folder/'browser'
             pending = folder/'demo.mp4'
-            with (folder/'browser.log').open('w+') as browser_log, (folder/'worker.log').open('w+') as worker_log, (folder/'encoder.log').open('w+') as encoder_log:
+            with _runtime_log(folder/'browser.log') as browser_log, _runtime_log(folder/'worker.log') as worker_log, _runtime_log(folder/'encoder.log') as encoder_log:
                 try:
                     chrome = external_popen([browser,'--headless=new','--disable-background-networking',
                         '--no-first-run','--no-default-browser-check','--disable-gpu','--log-level=2',

@@ -19,3 +19,11 @@
 - Read-only check: `workbench exec -i i-bp10hpbfg71375wt265j --timeout 30 -c 'systemctl is-active license-server license-adminweb'`. `workbench upload` transfers release files. Read `workbench <command> --help` before use.
 - Existing Chrome Alibaba Cloud session also supports ECS → Remote connection → Workbench → passwordless root; that access is already enabled. Do not reset passwords or alter access permissions.
 - Back up both deployed binaries before replacing `/opt/license-server/bin/server` and `adminweb`. Preserve `/opt/license-server/data` and `/etc/license-server/env`. Verify health and the admin page after restarting only the changed services.
+
+# Windows UTF-8 subprocess logs (recurring regression)
+
+- This issue has recurred: Windows defaults to GBK/CP936, while Node, Chromium and FFmpeg emit UTF-8. Reading their logs with bare `open('w+')`, `read_text()` or `subprocess(..., text=True)` can raise `UnicodeDecodeError: 'gbk' codec can't decode ...`.
+- Incident fixed for 1.1.15: engineering demo recording failed while polling `worker.log`; error reporting also attempted to decode the same logs and could mask the original error. Asset generation had already completed and did not need rerunning.
+- For external runtime text logs, explicitly use `encoding='utf-8', errors='replace'` on both normal reads and diagnostic reads. A live log can end midway through a UTF-8 character, so progress polling must tolerate partial characters. Keep image/video pipes binary; do not decode binary media as text.
+- Always specify encoding/error handling on subprocess text output. Do not depend on the developer's macOS locale, Windows system locale, or a global UTF-8 environment variable to make packaged builds work.
+- Use `app.browser_capture._runtime_log` for demo runtime logs. Keep `tests/test_demo_log_encoding.py` covering Chinese UTF-8 output under simulated CP936 and partially written characters. Review newly added process/log paths for the same omission before packaging.

@@ -186,8 +186,8 @@ def generate_asset(out, aid, log=lambda *_:None, should_stop=lambda:False, force
         source_label='用户上传的参考图' if ref.get('origin')=='uploaded' else '原片参考图'
         layout={'character':'同一人物的清晰全身或半身角色设定图，保持脸型、发型、衣着和年龄，不添加陌生人物',
                 'scene':'原场景的干净环境设定图，保持空间结构、时代和重要装饰',
-                'object':'原道具的独立物件设定图，保留外形、材质、颜色和细节'}[asset['kind']]
-        prompt=f'依据参考图片制作{KINDS[asset["kind"]]}设定图：{asset["name"]}。{asset["description"]}。{layout}。不添加文字、标注、标题。保持参考图身份和风格。'
+                'object':'只呈现这一件原道具，保留外形、材质、颜色和细节；用简单中性背景，不添加人物、桌椅、其他道具或新组合场景' }[asset['kind']]
+        prompt=f'依据参考图片制作{KINDS[asset["kind"]]}设定图：{asset["name"]}。{asset["description"]}。{layout}。不添加文字、标注、标题，不仿造品牌或屏幕内容中的文字，屏幕采用无字画面。保持参考图身份和风格。'
         folder=Path(out)/'AI资产库';folder.mkdir(exist_ok=True)
         target=folder/f'{asset["kind"]}-{aid}.png'
         with tempfile.TemporaryDirectory(dir=folder) as temporary:
