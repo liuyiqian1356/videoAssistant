@@ -15,7 +15,7 @@ import json
 import hashlib
 import re
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import nullcontext
 from pathlib import Path
 from typing import Callable
@@ -348,6 +348,31 @@ def _deliver_video_assets(req, path, stem, index, total, out_dir, log, should_st
 
 def _run_deliverables(req, videos, out_dir, log, should_stop,
                       progress=lambda _stage, _percent: None, *, journal=None):
+    # Analysis/engineering remain ordered; independent HTTP tasks have separate
+    # bounded workers so a poster/script failure or retry never stalls analysis.
+    futures = []
+    class Background:
+        def submit(self, action):
+            future = pool.submit(action)
+            futures.append(future)
+            return future
+    with ThreadPoolExecutor(max_workers=3, thread_name_prefix='delivery-independent') as pool:
+        result = _run_deliverables_impl(req, videos, out_dir, log, should_stop, progress,
+                                       journal=journal, background=Background())
+        pending = set(futures)
+        while pending:
+            done, pending = wait(pending, timeout=15)
+            for future in done:
+                try: future.result()
+                except Exception as exc:
+                    log('delivery', f'独立交付子任务失败 — {type(exc).__name__}：{exc}；其他交付继续')
+            if pending:
+                log('delivery', f'其他交付已推进，仍有 {len(pending)} 项独立交付正在完成或重试')
+    return result
+
+
+def _run_deliverables_impl(req, videos, out_dir, log, should_stop,
+                      progress=lambda _stage, _percent: None, *, journal=None, background=None):
     journal = journal or Journal(out_dir / ".delivery-state.json", req)
     video_mode = req.mode in VIDEO_MODES
     if video_mode:
@@ -364,32 +389,42 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
                 episode_count=len(videos) if video_mode and (req.merge_episodes > 1 or
                     (req.video_settings and req.video_settings.merge_full_series)) else None)
             log("delivery", "作品资料已整理：简介.txt、集数.txt")
-        except (OSError, UnicodeError) as exc:
+        except Exception as exc:
             journal.record("metadata", "metadata", "作品资料", error=str(exc))
             log("delivery", f"作品资料整理失败 — {exc}")
 
-    if req.deliver_poster and videos and not should_stop():
-        try:
-            package_assets.export_poster(req.input_dir, out_dir, req.title, synopsis, videos[0], log, should_stop,
-                                         reuse_source=not bool(req.generated_synopsis), videos=videos, require_ai=True)
-        except Exception as exc:
-            if should_stop():
-                return
-            journal.record("poster", "poster", "AI 海报", error=str(exc))
-            log("delivery", f"海报生成失败 — {exc}")
+    def independent_artifacts():
+        if req.deliver_poster and videos and not should_stop():
+            try:
+                package_assets.export_poster(req.input_dir, out_dir, req.title, synopsis, videos[0], log, should_stop,
+                                             reuse_source=not bool(req.generated_synopsis), videos=videos, require_ai=True)
+            except Exception as exc:
+                if should_stop():
+                    return
+                journal.record("poster", "poster", "AI 海报", error=str(exc))
+                log("delivery", f"海报生成失败 — {exc}")
 
-    if req.deliver_cost and video_mode and not should_stop():
-        try:
-            duration = None
-            if episode_count.strip() == str(len(videos)):
-                duration = sum(probe_duration_seconds(video) for video in videos)
-            path = export_cost_png(req.input_dir, out_dir, req.title, episode_count, duration,
-                                   req.cost_template_path, should_stop, reuse_source=not bool(req.generated_synopsis))
-            if path:
-                log("delivery", f"成本配置 PNG 已交付：{path.name}")
-        except Exception as exc:
-            journal.record("cost", "cost", "成本配置报告", error=str(exc))
-            log("delivery", f"成本配置比例情况报告生成失败 — {exc}")
+        if req.deliver_cost and video_mode and not should_stop():
+            try:
+                duration = None
+                if episode_count.strip() == str(len(videos)):
+                    duration = sum(probe_duration_seconds(video) for video in videos)
+                path = export_cost_png(req.input_dir, out_dir, req.title, episode_count, duration,
+                                       req.cost_template_path, should_stop, reuse_source=not bool(req.generated_synopsis))
+                if path:
+                    log("delivery", f"成本配置 PNG 已交付：{path.name}")
+            except Exception as exc:
+                journal.record("cost", "cost", "成本配置报告", error=str(exc))
+                log("delivery", f"成本配置比例情况报告生成失败 — {exc}")
+    background.submit(independent_artifacts)
+
+    def script_task():
+        if req.deliver_storyboard and not should_stop():
+            try:
+                journal.call("storyboard", "storyboard", "AI 分镜脚本", lambda: _deliver_ai_storyboard(req, out_dir, log, strict=True, should_stop=should_stop))
+            except Exception as exc:
+                log("delivery", f"AI 分镜脚本生成失败 — {type(exc).__name__}：{exc}；其他交付继续")
+    background.submit(script_task)
 
     client = None
     need_engineering = req.deliver_engineering or req.deliver_assets
@@ -420,9 +455,9 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
             if should_stop():
                 log("main", "已停止")
                 break
-            stage = f"第 {i}/{len(videos)} 集"
+            stage = f"第 {i}/{len(analysis_videos)} 集"
             progress(f"{stage} · 开始分析", None)
-            log("main", f"[{i}/{len(videos)}] {video.name}：开始分析")
+            log("main", f"[{i}/{len(analysis_videos)}] {video.name}：开始分析")
 
             def analysis_progress(message):
                 progress(f"{stage} · {message}", None)
@@ -441,7 +476,7 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
                 journal.record(f"analysis:{i}", "analysis", f"第{i}集内容分析", number=i, video=video, error=str(e))
                 if req.deliver_report:
                     journal.record(f"report:{i}", "report", f"第{i}集分镜报告", number=i, video=video, error="内容分析失败，报告未生成")
-                log("main", f"[{i}/{len(videos)}] {video.name}：失败 — {e}")
+                log("main", f"[{i}/{len(analysis_videos)}] {video.name}：失败 — {e}")
                 if not need_engineering or should_stop():
                     continue
                 try:
@@ -454,9 +489,13 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
             if should_stop():
                 break
             if analysis_ok:
-                save_analysis(analysis, out_dir / ".delivery-cache" / f"analysis-{i:04d}.json")
+                try:
+                    save_analysis(analysis, out_dir / ".delivery-cache" / f"analysis-{i:04d}.json")
+                except Exception as exc:
+                    journal.record(f'analysis-cache:{i}', 'analysis', f'第{i}集分析缓存', number=i, video=video, error=str(exc))
+                    log('delivery', f'第{i}集分析缓存保存失败 — {type(exc).__name__}：{exc}；继续其他交付')
                 ok += 1
-                log("main", f"[{i}/{len(videos)}] {video.name}：完成，{len(analysis.scenes)} 个场景")
+                log("main", f"[{i}/{len(analysis_videos)}] {video.name}：完成，{len(analysis.scenes)} 个场景")
             progress(f"{stage} · 生成交付内容", None)
             if req.deliver_report and analysis_ok:
                 try:
@@ -498,27 +537,24 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
             journal.record("cost", "cost", "成本配置报告", error=str(e))
             log("delivery", f"成本报表生成失败 — {e}")
 
-    if req.deliver_storyboard and not should_stop():
-        try:
-            journal.call("storyboard", "storyboard", "AI 分镜脚本", lambda: _deliver_ai_storyboard(req, out_dir, log, strict=True, should_stop=should_stop))
-        except Exception:
-            pass
-
-    if req.deliver_assets and not should_stop():
-        try:
-            from .asset_library import export_assets
-            export_assets(out_dir, log, should_stop, journal)
-        except Exception as exc:
-            log("delivery", f"资产库生成失败 — {exc}")
-
-    if req.deliver_demo_video and not should_stop():
-        try:
-            from .demo_video import export_demo
-            journal.call("demo-video", "demo-video", "工程演示视频", lambda: export_demo(
-                out_dir, req.title, videos, should_stop, log, progress), videos=videos)
-        except Exception as exc:
-            if not should_stop():
-                log("delivery", f"工程演示视频生成失败 — {exc}")
+    def asset_task():
+        if req.deliver_assets and not should_stop():
+            try:
+                from .asset_library import export_assets
+                export_assets(out_dir, log, should_stop, journal)
+            except Exception as exc:
+                log("delivery", f"资产库生成失败 — {exc}")
+    def demo_task():
+        if req.deliver_demo_video and not should_stop():
+            try:
+                from .demo_video import export_demo
+                journal.call("demo-video", "demo-video", "工程演示视频", lambda: export_demo(
+                    out_dir, req.title, videos, should_stop, log, progress), videos=videos)
+            except Exception as exc:
+                if not should_stop():
+                    log("delivery", f"工程演示视频生成失败 — {exc}")
+    background.submit(asset_task)
+    background.submit(demo_task)
 
     return ok, failed
 

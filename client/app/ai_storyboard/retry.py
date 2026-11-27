@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import io
 import time
+import threading
 from PIL import Image
 from .providers import ProviderError, ChatClient, VolcengineImageClient
 
@@ -45,7 +46,19 @@ def run_model_task(action, *, label="模型任务", log=lambda *_: None,
         if should_stop():
             raise ModelTaskCancelled("模型任务已停止")
         try:
-            result = action()
+            finished = threading.Event()
+            started = time.monotonic()
+            def heartbeat(event=finished, clock=started, attempt_number=attempt+1):
+                while not event.wait(15):
+                    elapsed = round(time.monotonic()-clock)
+                    timeout = getattr(model_client, 'timeout', None) or getattr(getattr(model_client, 'client', None), 'timeout', None)
+                    budget = f'；单次网络超时 {timeout} 秒' if timeout else ''
+                    log('delivery', f'{label}：第 {attempt_number} 次请求仍在等待，已用时 {elapsed} 秒{budget}{model_context}')
+            threading.Thread(target=heartbeat, daemon=True).start()
+            try:
+                result = action()
+            finally:
+                finished.set()
             if should_stop():
                 raise ModelTaskCancelled("模型任务已停止")
             if model_context:

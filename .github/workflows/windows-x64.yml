@@ -65,8 +65,12 @@ jobs:
           # Publish an ASCII-only filename so the asset URL stays downloadable.
           $exe = "dist/videoAssistant-$version.exe"
           Copy-Item -LiteralPath "dist/视频助手-$version.exe" -Destination $exe -Force
+          python -X utf8 -c "from tools.package_windows_zip import build; build('dist', '$version')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $assets = @(
             $exe,
+            "dist/videoAssistant-$version-windows-x64.zip",
+            "dist/CheckPackage-$version.cmd",
             "dist/THIRD_PARTY_NOTICES.txt",
             "dist/FFmpeg-GPLv3-LICENSE.txt",
             "dist/ffmpeg-build-info.txt"

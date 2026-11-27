@@ -16,16 +16,21 @@ class FFmpegNotFoundError(Exception):
     pass
 
 
-def run_ffmpeg(args: list[str]) -> subprocess.CompletedProcess:
+def run_ffmpeg(args: list[str], *, timeout=None) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
             [executable("ffmpeg"), "-y", "-loglevel", "info", *args],
             check=True,
+            timeout=timeout,
             capture_output=True,
             text=True,
             encoding="utf-8", errors="replace",
             **hidden_process_options(),
         )
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f'FFmpeg处理超时（{timeout}秒）：{args[-1]}') from e
+    except subprocess.CalledProcessError as e:
+        raise RuntimeError(f'FFmpeg退出码{e.returncode}：{(e.stderr or "无错误输出")[-1500:]}') from e
     except FileNotFoundError as e:
         raise FFmpegNotFoundError("ffmpeg not found on PATH") from e
 
@@ -52,7 +57,7 @@ def probe_duration_seconds(path: Path) -> float:
 
 
 def extract_frame(video_path: Path, out_image: Path, at_seconds: float) -> None:
-    run_ffmpeg(["-ss", f"{at_seconds:.3f}", "-i", str(video_path), "-frames:v", "1", str(out_image)])
+    run_ffmpeg(["-ss", f"{at_seconds:.3f}", "-i", str(video_path), "-frames:v", "1", str(out_image)], timeout=45)
 
 
 def extract_audio_wav(video_path: Path, out_wav: Path, sample_rate: int = 16000) -> None:

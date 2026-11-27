@@ -30,6 +30,7 @@ def main() -> int:
         return None
 
     required = {
+        "OpenCV native extension": find_entry("cv2.pyd", "cv2"),
         "server_url.txt": find_entry("server_url.txt"),
         "Poster person segmentation": find_entry("human_segmentation_pphumanseg_2023mar.onnx", "models"),
         "Poster segmentation license": find_entry("LICENSE-PPHumanSeg", "models"),
@@ -48,6 +49,23 @@ def main() -> int:
         print("Missing bundled resources: " + ", ".join(missing), file=sys.stderr)
         print("Archive entries: " + ", ".join(entries[:80]), file=sys.stderr)
         return 1
+
+    # A valid PE header and resource table do not prove onefile data is intact.
+    # Validate every compressed entry (especially large native OpenCV binaries)
+    # before publishing, so zlib/data truncation is caught on the build runner.
+    expanded = 0
+    for name, entry in reader.toc.items():
+        try:
+            payload = reader.extract(name)
+            if payload is not None:
+                if len(payload) != entry[2]:
+                    raise ValueError(f"expanded length {len(payload)} != {entry[2]}")
+                expanded += len(payload)
+            del payload
+        except Exception as error:
+            print(f"Corrupt bundled archive entry: {name}: {error}", file=sys.stderr)
+            return 1
+    print(f"Archive decompression verified: {len(entries)} entries, {expanded} bytes")
 
     # Haar cascades are optional in headless OpenCV distributions. The
     # required person segmentation model plus built-in HOG provide detection.
@@ -76,7 +94,7 @@ def main() -> int:
             destination = ffmpeg_dir / label.rsplit("/", 1)[-1]
             destination.write_bytes(reader.extract(required[label]))
             check = subprocess.run(
-                [str(destination), "-version"], capture_output=True, text=True, timeout=30
+                [str(destination), "-version"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30
             )
             expected_prefix = destination.stem.lower()
             if check.returncode != 0 or not check.stdout.startswith(expected_prefix):
@@ -93,7 +111,7 @@ def main() -> int:
                 return 1
         encoders = subprocess.run(
             [str(ffmpeg_dir / "ffmpeg.exe"), "-hide_banner", "-encoders"],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
         )
         if encoders.returncode != 0 or "libx264" not in encoders.stdout:
             print("Bundled ffmpeg.exe is missing the required libx264 encoder.", file=sys.stderr)
@@ -116,7 +134,7 @@ def main() -> int:
                 str(ffmpeg_dir / "ffprobe.exe"), "-v", "error", "-show_entries",
                 "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(sample),
             ],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
         )
         if probe.returncode != 0 or float(probe.stdout.strip() or "0") <= 0:
             print(f"Bundled ffprobe failed to read the smoke video:\n{probe.stderr[-1000:]}", file=sys.stderr)

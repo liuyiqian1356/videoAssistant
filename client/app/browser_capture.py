@@ -31,10 +31,11 @@ let stage = "启动浏览器调试连接";
 async function capture() {
   console.error("截图阶段：" + stage);
   if (typeof WebSocket !== "function") throw new Error("截图需要内置 Node.js 运行时或 Node.js 22+");
-  while (!fs.existsSync(portFile)) await sleep(100);
+  const launchDeadline=Date.now()+12000;
+  while (!fs.existsSync(portFile)){if(Date.now()>launchDeadline)throw Error('浏览器启动后12秒内未创建调试端口');await sleep(100)}
   const port = fs.readFileSync(portFile, "utf8").split("\n")[0];
   const target = await fetch("http://127.0.0.1:" + port + "/json/new?about:blank",
-                             {method: "PUT"}).then(r => r.json());
+                             {method: "PUT", signal:AbortSignal.timeout(12000)}).then(r => r.json());
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     socket.addEventListener("open", resolve, {once: true});
@@ -48,12 +49,15 @@ async function capture() {
       const request = pending.get(message.id);
       if (!request) return;
       pending.delete(message.id);
-      if (message.error) request.reject(new Error(message.error.message));
+      clearTimeout(request.timer);
+      if (message.error) request.reject(new Error(stage+'：'+message.error.message));
       else request.resolve(message.result);
     });
     const call = (method, params = {}) => new Promise((resolve, reject) => {
-      pending.set(++id, {resolve, reject});
-      socket.send(JSON.stringify({id, method, params}));
+      const requestId=++id;
+      const timer=setTimeout(()=>{pending.delete(requestId);reject(Error(stage+'：'+method+' 15秒内无响应'))},15000);
+      pending.set(requestId, {resolve, reject, timer});
+      socket.send(JSON.stringify({id:requestId, method, params}));
     });
     const evaluate = async expression => {
       const result = await call("Runtime.evaluate", {expression, returnByValue: true});
@@ -90,19 +94,31 @@ async function capture() {
                       height: Math.max(1050, Math.ceil(cssContentSize.height)), scale: 1};
     }
     stage = "生成 PNG";
-    console.error("截图阶段：" + stage);
-    let screenshotTimer;
-    let image;
-    try {
-      image = await Promise.race([
-        call("Page.captureScreenshot", options),
-        new Promise((_,reject)=>{screenshotTimer=setTimeout(()=>reject(Error("浏览器生成PNG超时")),30000)})
-      ]);
-    } finally { clearTimeout(screenshotTimer); }
-    if (!image.data) throw Error("浏览器未返回PNG数据");
-    fs.writeFileSync(output, Buffer.from(image.data, "base64"));
-    if (fs.statSync(output).size < 100) throw Error("浏览器PNG数据为空");
-    console.error("PNG已写入："+output);
+    const width = options.clip?.width || 1472, height = options.clip?.height || 1050;
+    console.error(`截图尺寸：${width}×${height}，约${Math.ceil(width*height*4/1048576)}MB原始像素`);
+    if (width*height>60000000) throw Error('截图超过6000万像素，转本地概览渲染');
+    const tiles=[];
+    for(let y=0;y<height;y+=2048){
+      const h=Math.min(2048,height-y);
+      stage=`生成PNG分块 y=${y}，${width}×${h}`;
+      console.error('截图阶段：'+stage);
+      const opts={...options};
+      if(options.clip)opts.clip={x:0,y,width,height:h,scale:1};
+      let timer,image;
+      try{
+        image=await Promise.race([
+          call('Page.captureScreenshot',opts),
+          new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(stage+' 超时（12秒）：浏览器未返回截图数据，可能是长图渲染或资源不足')),12000)})
+        ]);
+      }finally{clearTimeout(timer)}
+      if(!image.data)throw Error(stage+'：浏览器未返回PNG数据');
+      const file=output+'.tile-'+tiles.length+'.png';
+      fs.writeFileSync(file,Buffer.from(image.data,'base64'));
+      tiles.push({file,y,height:h});
+      if(!options.clip)break;
+    }
+    fs.writeFileSync(output+'.tiles.json',JSON.stringify({width,height,tiles}));
+    console.error('PNG分块已写入：'+tiles.length);
   } finally {
     socket.close();
   }
@@ -180,7 +196,7 @@ def capture_png(url, target, should_stop, *, ready, prepare="", full_page=False)
             try:
                 return _capture_png(url, target, should_stop, ready=ready, prepare=prepare, full_page=full_page)
             except Exception as error:
-                if attempt or should_stop() or not any(word in str(error) for word in ('未写出PNG', '生成PNG超时', '截图超时', '提前退出')):
+                if attempt or should_stop() or not any(word in str(error) for word in ('未写出PNG', '提前退出')):
                     raise
         return False
     finally:
@@ -242,9 +258,26 @@ def _capture_png(url, target, should_stop, *, ready, prepare="", full_page=False
                     time.sleep(0.15)
                 if worker.returncode:
                     log.seek(0)
-                    raise RuntimeError(log.read().strip() or "浏览器截图失败")
+                    worker_output = log.read().strip()
+                    failure = next((line for line in reversed(worker_output.splitlines()) if line.startswith('失败阶段：')), '')
+                    raise RuntimeError(failure or worker_output[-1000:] or '浏览器截图失败')
                 if should_stop():
                     return False
+                manifest = image_path.with_suffix(image_path.suffix+'.tiles.json')
+                if manifest.is_file():
+                    import json
+                    layout = json.loads(manifest.read_text(encoding='utf-8'))
+                    canvas = Image.new('RGB', (layout['width'], layout['height']))
+                    for tile in layout['tiles']:
+                        tile_path = Path(tile['file']).resolve()
+                        if tile_path.parent != Path(folder).resolve():
+                            raise RuntimeError('截图分块路径异常')
+                        with Image.open(tile_path) as piece:
+                            if piece.size != (layout['width'], tile['height']):
+                                raise RuntimeError('截图分块尺寸异常')
+                            canvas.paste(piece.convert('RGB'), (0, tile['y']))
+                    canvas.save(image_path)
+                    canvas.close()
                 if not image_path.is_file():
                     raise RuntimeError('浏览器截图进程结束但未写出PNG文件（可能渲染资源不足或进程中断）')
                 with Image.open(image_path) as image:
@@ -279,7 +312,10 @@ def _capture_png(url, target, should_stop, *, ready, prepare="", full_page=False
                 except OSError:
                     hint = ""
                 detail = next((item for item in reversed(details) if item), "")
-                raise RuntimeError(f"{exc}；{detail[-1000:]}{hint}") from exc
+                failure = next((line for line in reversed(detail.splitlines()) if line.startswith('失败阶段：')), '')
+                reason = failure or str(exc)
+                if failure and failure not in str(exc): reason = f'{type(exc).__name__}：{exc}；{failure}'
+                raise RuntimeError(f"{reason}{hint}") from exc
             finally:
                 for process in (worker, chrome):
                     if process is not None and process.poll() is None:

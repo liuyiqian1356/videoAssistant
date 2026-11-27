@@ -39,7 +39,14 @@ def scene_spans(analysis):
     return list(zip(boundaries, boundaries[1:]))
 
 
+_BROWSER_FAILURES = {}
+
+
 def export_episode(root, number, video, analysis, client, log, should_stop, *, title="", previous=None, render=True):
+    saved = root/f'episode-{number:04d}.json'
+    if previous is None and saved.is_file():
+        try: previous=json.loads(saved.read_text(encoding='utf-8'))
+        except (OSError,ValueError): previous=None
     with video.open("rb") as source:
         fingerprint = hashlib.file_digest(source, "sha256").hexdigest()
     folder = f"episode-{number:04d}"
@@ -59,11 +66,17 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
                   "reference-action-a": start + (end - start) / 3,
                   "reference-action-b": start + (end - start) * 2 / 3,
                   "reference-end": max(start, end - min(.15, (end-start)/4))}
-        for name, time in frames.items():
-            if should_stop():
-                return None
-            if not (cache / f"{name}.jpg").is_file():
-                extract_frame(video, cache / f"{name}.jpg", min(time, max(0, duration - 0.25)))
+        missing = [(cache/f'{name}.jpg', min(at, max(0, duration-.25)))
+                   for name,at in frames.items() if not (cache/f'{name}.jpg').is_file()]
+        def extract_missing(item):
+            if should_stop(): return
+            path,at = item
+            extract_frame(video, path, at)
+        # Two bounded decoders amortize per-frame FFmpeg startup/seek latency.
+        # Avoid unconstrained per-shot pools on large dramas or Windows laptops.
+        if missing:
+            with ThreadPoolExecutor(max_workers=2) as frame_pool:
+                list(frame_pool.map(extract_missing, missing))
         evidence = " ".join(dict.fromkeys(
             scene.ocr_text.strip() for scene in analysis.scenes
             if scene.start < end and scene.end > start and scene.ocr_text.strip()
@@ -155,13 +168,21 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
         return episode
     page = root / "render" / folder / "page.html"
     page.parent.mkdir(parents=True, exist_ok=True)
-    print_episode = dict(episode, shots=episode["shots"][:12], totalShotCount=len(episode["shots"]))
+    overview_shots = []
+    for shot in episode['shots'][:12]:
+        # PNG is an overview; keep the full text in JSON/HTML and cap only the
+        # print copy to avoid hundreds of thousands of screenshot pixels high.
+        overview_shots.append(dict(shot, analysis={key: (str(value)[:220]+'…（完整内容见网页）' if len(str(value))>220 else value)
+                                                   for key,value in shot['analysis'].items()}))
+    print_episode = dict(episode, shots=overview_shots, totalShotCount=len(episode["shots"]))
     if len(episode["shots"]) > 12:
         log("delivery", f"第{number}集共 {len(episode['shots'])} 个镜头，网页和工作台保存全部，PNG 展示前12个")
     page.write_text(_episode_html(print_episode), encoding="utf-8")
     png = page.with_name("master.png")
     rendered = False
     try:
+        if str(root.resolve()) in _BROWSER_FAILURES:
+            raise RuntimeError('本作品先前截图失败，直接采用本地渲染：'+_BROWSER_FAILURES[str(root.resolve())])
         ready = """(() => {
           if (document.fonts.status !== 'loaded') return false;
           window.__captureImageRetries ||= new WeakMap();
@@ -184,7 +205,12 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
                                    should_stop, ready=ready, full_page=True)
         episode["renderBackend"] = "browser"
     except Exception as exc:
-        log("delivery", f"{video.name}：浏览器渲染失败，改用本地工程图渲染 — {exc}")
+        first_failure = str(root.resolve()) not in _BROWSER_FAILURES
+        if first_failure:
+            _BROWSER_FAILURES[str(root.resolve())] = str(exc)[-1200:]
+            log("delivery", f"{video.name}：浏览器渲染失败 — {type(exc).__name__}：{exc}；已改用本地渲染，本作品后续集数跳过浏览器重试")
+        else:
+            log("delivery", f"{video.name}：沿用本地工程图渲染，避免重复等待浏览器超时")
         from .workbench_render import render_episode_png
         rendered = render_episode_png(print_episode, root, png, should_stop)
         episode["renderBackend"] = "local"

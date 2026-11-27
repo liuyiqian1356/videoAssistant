@@ -136,6 +136,7 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
     if data.get("video_settings"): data["video_settings"] = VideoSettings(**data["video_settings"])
     req = works.WorkRequest(**data)
     out = journal.path.parent
+    workbench._BROWSER_FAILURES.pop(str((out / "AI分镜工程图").resolve()), None)
     videos = works.list_videos(req.input_dir)
     priority = {"merge": -1, "video": 0, "analysis": 1, "slices": 2, "editor": 3, "report": 5, "engineering": 6, "index": 7, "asset-catalog": 8, "asset-image": 9, "demo-video": 10}
     snapshot = sorted(journal.failures, key=lambda item: priority.get(item[1]["kind"], 4))

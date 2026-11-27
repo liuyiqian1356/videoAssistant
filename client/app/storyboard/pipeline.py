@@ -31,7 +31,7 @@ def analyze_video(
     scenes = detect_scenes(video_path, threshold=scene_threshold, on_progress=report)
 
     report(f"抓取关键帧并做 OCR（{len(scenes)} 个场景）…")
-    fill_frames_and_ocr(video_path, scenes, frames_dir)
+    fill_frames_and_ocr(video_path, scenes, frames_dir, on_progress=report)
 
     transcript = []
     if include_transcript:

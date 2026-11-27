@@ -211,9 +211,16 @@ def main():
         shutil.copyfile(stage / exe, stage / "视频助手.exe")
         shutil.copyfile(stage / exe, stage / f"videoAssistant-{version}.exe")
         shutil.copyfile(stage / exe, stage / "videoAssistant.exe")
-        for name in (*SIDECARS, exe, "视频助手.exe", f"videoAssistant-{version}.exe", "videoAssistant.exe"):
+        if __package__:
+            from .package_windows_zip import build as build_zip
+        else:
+            from package_windows_zip import build as build_zip
+        archive = build_zip(stage, version)
+        checker = f"CheckPackage-{version}.cmd"
+        for name in (*SIDECARS, exe, "视频助手.exe", f"videoAssistant-{version}.exe", "videoAssistant.exe", checker, archive.name):
             (stage / name).replace(dist / name)
     print(dist / exe)
+    print(dist / archive.name)
 
 
 if __name__ == "__main__":
