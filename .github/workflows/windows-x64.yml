@@ -53,6 +53,11 @@ jobs:
       - name: Client regression checks
         shell: cmd
         run: .venv-win\Scripts\python.exe -X utf8 -m unittest discover -s tests
+      - name: Build and verify Windows directory compatibility package
+        shell: cmd
+        env:
+          WINDOWS_PACKAGE_MODE: onedir
+        run: call build_windows.bat
       - name: Publish Windows EXE to GitHub Release
         shell: pwsh
         env:
@@ -70,6 +75,7 @@ jobs:
           $assets = @(
             $exe,
             "dist/videoAssistant-$version-windows-x64.zip",
+            "dist/videoAssistant-$version-portable-win64.zip",
             "dist/CheckPackage-$version.cmd",
             "dist/THIRD_PARTY_NOTICES.txt",
             "dist/FFmpeg-GPLv3-LICENSE.txt",

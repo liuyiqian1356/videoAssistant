@@ -6,9 +6,9 @@ import sys
 import re
 
 
-def build(exe, target):
+def build(exe, target, extra_hashes=()):
     exe, target = Path(exe), Path(target)
-    match = re.search(r'-(\d+\.\d+\.\d+)\.exe$', exe.name)
+    match = re.search(r'-(\d+\.\d+\.\d+)(?:-windows-x64)?\.(?:exe|zip)$', exe.name)
     if not match: raise ValueError('EXE文件名缺少版本号')
     version = match.group(1)
     digest = hashlib.file_digest(exe.open('rb'), 'sha256').hexdigest()
@@ -27,14 +27,15 @@ try {
         else {
             $dialog = New-Object System.Windows.Forms.OpenFileDialog
             $dialog.Title = '请选择打不开的视频助手安装包'
-            $dialog.Filter = 'Windows EXE (*.exe)|*.exe'
+            $dialog.Filter = '安装包 (*.exe;*.zip)|*.exe;*.zip'
             if ($dialog.ShowDialog() -ne 'OK') { exit 0 }
             $inputFile = $dialog.FileName
         }
     }
     $file = Get-Item -LiteralPath $inputFile
     $actual = (Get-FileHash -LiteralPath $inputFile -Algorithm SHA256).Hash.ToLowerInvariant()
-    $valid = ($actual -eq '__HASH__' -and $file.Length -eq __SIZE__)
+    $expectedHashes = @('__HASH__'__EXTRA_HASHES__)
+    $valid = ($actual -in $expectedHashes -and $file.Length -eq __SIZE__)
     if ($valid) {
         $result = '文件完整，与官方 __VERSION__ 安装包一致。'
         $advice = '如果仍提示解压失败，请把检查结果发回；无需继续反复下载安装。'
@@ -44,7 +45,7 @@ try {
         $advice = '请重新获取官方安装包。此次结果不要用于判断其他版本是否损坏。'
         $icon = [System.Windows.Forms.MessageBoxIcon]::Warning
     }
-    $report = "结果：$result`r`n文件名：$($file.Name)`r`n实际字节数：$($file.Length)`r`n实际 SHA256：$actual`r`n预期字节数：__SIZE__`r`n预期 SHA256：__HASH__`r`n系统：$([Environment]::OSVersion.VersionString)`r`n$advice"
+    $report = "结果：$result`r`n文件名：$($file.Name)`r`n实际字节数：$($file.Length)`r`n实际 SHA256：$actual`r`n预期字节数：__SIZE__`r`n允许 SHA256：$($expectedHashes -join ", ")`r`n系统：$([Environment]::OSVersion.VersionString)`r`n$advice"
 } catch {
     $result = '暂时无法检查文件。'
     $advice = $_.Exception.Message
@@ -59,7 +60,7 @@ catch {
     catch { $reportPath = '结果文件无法保存，请截取此弹窗。' }
 }
 [System.Windows.Forms.MessageBox]::Show("$result`r`n`r`n$advice`r`n`r`n检查结果：$reportPath", '视频助手安装包检查（仅适用__VERSION__）', 'OK', $icon) | Out-Null
-'''.replace('__EXE__', exe.name).replace('__HASH__', digest).replace('__SIZE__', str(size)).replace('__VERSION__', version)
+'''.replace('__EXE__', exe.name).replace('__HASH__', digest).replace('__SIZE__', str(size)).replace('__VERSION__', version).replace('__EXTRA_HASHES__', ''.join(",'"+value+"'" for value in extra_hashes if len(value)==64 and all(c in '0123456789abcdef' for c in value)))
     encoded = base64.b64encode(script.encode('utf-16-le')).decode('ascii')
     # UTF-16LE EncodedCommand avoids Windows codepage assumptions for Chinese UI.
     lines = ['@echo off', 'setlocal', 'set "VIDEOASSISTANT_CHECK_DIR=%~dp0"',

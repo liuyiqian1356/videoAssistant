@@ -10,6 +10,12 @@ def main(folder):
     root.mkdir(parents=True, exist_ok=True)
     report = {"success": False}
     try:
+        import cv2
+        import onnxruntime
+        import numpy as np
+        report['opencv'] = cv2.__version__
+        report['onnxruntime'] = onnxruntime.__version__
+        assert cv2.cvtColor(np.zeros((8,8,3),dtype=np.uint8),cv2.COLOR_BGR2GRAY).shape==(8,8)
         from .browser_capture import _browser, capture_png
         from .fablecut_capture import capture_episode
         from .media_tools import executable

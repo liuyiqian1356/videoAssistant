@@ -20,10 +20,15 @@ python -X utf8 tools\prepare_chromium.py || goto :fail
 
 for /f "usebackq delims=" %%V in (`python tools\bump_version.py --current`) do set "APP_VERSION=%%V"
 if not defined APP_VERSION goto :fail
+set "FREEZER_MODE=--onefile"
+if /I "%WINDOWS_PACKAGE_MODE%"=="onedir" (
+  set "FREEZER_MODE=--onedir"
+  set "APP_NAME=videoAssistant-%APP_VERSION%-portable"
+)
 echo Packaging %APP_NAME% %APP_VERSION%
 
 echo %LICENSE_SERVER_URL%>server_url.txt
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name "%APP_NAME%" ^
+python -m PyInstaller --noconfirm --clean %FREEZER_MODE% --windowed --name "%APP_NAME%" ^
   --paths . ^
   --add-binary "vendor\ffmpeg\bin\ffmpeg.exe;ffmpeg" ^
   --add-binary "vendor\ffmpeg\bin\ffprobe.exe;ffmpeg" ^
@@ -52,6 +57,10 @@ if not "%BUILD_EXIT%"=="0" goto :fail
 copy /Y THIRD_PARTY_NOTICES.txt dist\THIRD_PARTY_NOTICES.txt >nul
 copy /Y vendor\ffmpeg\bin\ffmpeg-build-info.txt dist\ffmpeg-build-info.txt >nul
 copy /Y vendor\ffmpeg\bin\LICENSE.txt dist\FFmpeg-GPLv3-LICENSE.txt >nul
+if /I "%WINDOWS_PACKAGE_MODE%"=="onedir" (
+  python -X utf8 tools\package_windows_portable.py "dist\%APP_NAME%" "%APP_VERSION%" || goto :fail
+  exit /b 0
+)
 python -X utf8 tools\verify_windows_bundle.py "dist\%APP_NAME%.exe" || goto :fail
 copy /Y "dist\%APP_NAME%.exe" "dist\%APP_NAME%-%APP_VERSION%.exe" >nul || goto :fail
 
