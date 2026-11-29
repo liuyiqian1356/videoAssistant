@@ -133,18 +133,62 @@ def download_release(gh, version, stage, expected_commit=None):
         digest = asset.get("digest", "") if asset else ""
         if not digest.startswith("sha256:") or len(digest) != 71:
             raise ValueError(f"Release 缺少有效附件或 SHA-256：{name}")
-        subprocess.run([gh, "release", "download", tag, "-R", REPOSITORY,
-                        "--pattern", name, "--dir", str(stage)], check=True)
         downloaded = stage / name
-        if downloaded.stat().st_size != asset.get("size"):
-            raise ValueError(f"Release 附件大小不一致：{name}")
-        with downloaded.open("rb") as stream:
-            actual = hashlib.file_digest(stream, "sha256").hexdigest()
-        if actual != digest[7:]:
-            raise ValueError(f"Release 附件 SHA-256 不一致：{name}")
+        for attempt in range(3):
+            try:
+                subprocess.run([gh, "release", "download", tag, "-R", REPOSITORY,
+                                "--pattern", name, "--dir", str(stage), "--clobber"], check=True, timeout=600)
+                if downloaded.stat().st_size != asset.get("size"):
+                    raise ValueError(f"Release 附件大小不一致：{name}")
+                with downloaded.open("rb") as stream:
+                    actual = hashlib.file_digest(stream, "sha256").hexdigest()
+                if actual != digest[7:]:
+                    raise ValueError(f"Release 附件 SHA-256 不一致：{name}")
+                break
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                downloaded.unlink(missing_ok=True)
+                if attempt == 2: raise
+                print(f"附件下载/校验未通过，重试 {attempt+1}/2：{name} — {error}", flush=True)
+                time.sleep(2)
         print(f"已校验 Release 附件：{name}", flush=True)
     shutil.copyfile(stage / exe, stage / f"视频助手-{version}.exe")
 
+
+
+def download_portable(gh, version, stage, expected_commit=None):
+    release = gh_json(gh, 'api', f'repos/{REPOSITORY}/releases/tags/v{version}')
+    if expected_commit and release.get('target_commitish') != expected_commit:
+        raise ValueError('目录包发布提交不一致')
+    name = f'videoAssistant-{version}-portable-win64.zip'
+    asset = next((a for a in release.get('assets', []) if a['name']==name), None)
+    if asset is None:
+        raise ValueError('Release缺少Windows目录兼容包')
+    digest = asset.get('digest', '')
+    if not digest.startswith('sha256:') or len(digest)!=71:
+        raise ValueError('目录包缺少有效SHA-256')
+    target = stage/name
+    for attempt in range(3):
+        try:
+            subprocess.run([gh,'release','download','v'+version,'-R',REPOSITORY,'-p',name,'-D',str(stage),'--clobber'],check=True,timeout=600)
+            if target.stat().st_size!=asset['size']:raise ValueError('目录包下载大小不一致')
+            with target.open('rb') as stream:
+                if hashlib.file_digest(stream,'sha256').hexdigest()!=digest[7:]:raise ValueError('目录包下载SHA-256不一致')
+            prefix=f'videoAssistant-{version}-portable/'
+            with zipfile.ZipFile(target) as bundle:
+                if bundle.testzip():raise ValueError('目录包CRC校验失败')
+                if prefix+'_internal/cv2/cv2.pyd' not in bundle.namelist():raise ValueError('目录包缺少OpenCV')
+                for line in bundle.read(prefix+'SHA256SUMS.txt').decode('utf-8').splitlines():
+                    expected,relative=line.split('  ',1)
+                    if '..' in Path(relative).parts or Path(relative).is_absolute():raise ValueError('目录包清单路径异常')
+                    with bundle.open(prefix+relative) as stream:
+                        if hashlib.file_digest(stream,'sha256').hexdigest()!=expected:raise ValueError('目录包文件校验失败：'+relative)
+            print('目录包ZIP摘要、CRC和逐文件SHA-256通过',flush=True)
+            return target
+        except (OSError,ValueError,zipfile.BadZipFile,subprocess.SubprocessError) as error:
+            target.unlink(missing_ok=True)
+            if attempt==2:raise
+            print(f'目录包下载/校验失败，重试{attempt+1}/2：{error}',flush=True)
+            time.sleep(2)
 
 def extract_verified(archive, stage, files, sha256=None):
     if sha256:
@@ -217,10 +261,13 @@ def main():
             from package_windows_zip import build as build_zip
         archive = build_zip(stage, version)
         checker = f"CheckPackage-{version}.cmd"
-        for name in (*SIDECARS, exe, "视频助手.exe", f"videoAssistant-{version}.exe", "videoAssistant.exe", checker, archive.name):
+        portable = download_portable(gh,version,stage,commit) if not args.archive else None
+        extra = (portable.name,) if portable else ()
+        for name in (*SIDECARS, exe, "视频助手.exe", f"videoAssistant-{version}.exe", "videoAssistant.exe", checker, archive.name, *extra):
             (stage / name).replace(dist / name)
     print(dist / exe)
     print(dist / archive.name)
+    if portable: print(dist / portable.name)
 
 
 if __name__ == "__main__":

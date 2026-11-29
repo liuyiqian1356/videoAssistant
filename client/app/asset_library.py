@@ -107,7 +107,7 @@ def identify_assets(out, log=lambda *_:None, should_stop=lambda:False, force=Fal
     prompt=('按输入图片和对应说明建立跨集共用的角色、场景、道具资产目录。同一人或同一物件合并；'
             '只记录可见且可辨认的主体，不猜角色真名或画外信息。角色用可识别外观命名。'
             '返回JSON对象 assets 数组，每项 kind(character/scene/object)、name、description(外观细节)、'
-            'referenceIds(必须来自下列实际图片ID，至少一个)。最多30项。'
+            'referenceIds(必须来自下列实际图片ID，至少一个)。多件陈列、墙面悬挂组合、展柜和成组物件应归为scene，描述数量关系与摆放方式；独立物件才归object。最多30项。'
             '图片按如下顺序：'+json.dumps(references,ensure_ascii=False))
     def action():
         data=_extract_json(client.describe('你是影视资产整理师。只输出合法JSON，不编造不可见信息。',prompt,paths))
@@ -146,6 +146,36 @@ def identify_assets(out, log=lambda *_:None, should_stop=lambda:False, force=Fal
     return data
 
 
+
+def generation_contract(asset, evidence=None):
+    evidence = evidence or {}
+    text = asset['name']+' '+asset['description']
+    grouped = any(word in text for word in ('多架','多把','多件','成组','陈列墙','琴墙','墙面','展柜','展架','排列'))
+    scope = 'character' if asset['kind']=='character' else ('scene_group' if asset['kind']=='scene' or grouped else 'single_object')
+    proposed = evidence.get('generationScope')
+    if asset['kind']!='character' and proposed in ('scene_group','single_object'):
+        scope = 'scene_group' if asset['kind']=='scene' or grouped else proposed
+    features = evidence.get('mustKeep', [])
+    features = [v.strip()[:180] for v in features[:8] if isinstance(v,str) and v.strip()] if isinstance(features,list) else []
+    composition = evidence.get('composition','')
+    return dict(scope=scope, mustKeep=features, composition=composition[:500] if isinstance(composition,str) else '')
+
+
+def asset_prompt(asset, contract, feedback=''):
+    layout = {
+        'character':'同一人物的清晰全身或半身角色设定图，保持脸型、发型、衣着和年龄，不添加陌生人物',
+        'scene_group':'这是环境或组合资产。保留参考图的整体构图、主要物件数量关系、排列、悬挂方式、方向与空间关系。不得变成单件物品特写，不得拆散组合或移到无关背景；不要求复制无关路人或小装饰',
+        'single_object':'这是单件道具，保留外形、材质、颜色和细节。只提取该道具，用简单中性背景，不增加其他道具或新场景',
+    }[contract['scope']]
+    facts = '；'.join(contract['mustKeep'])
+    prompt = (f'依据参考图片制作{KINDS[asset["kind"]]}设定图：{asset["name"]}。{asset["description"]}。'
+              f'{layout}。参考图构图：{contract["composition"] or "以实际参考图为准"}。必须保留：{facts or "参考图可见的主体身份和关键结构"}。'
+              '不要绘制标题、标注、水印、仿造品牌字样。屏幕和不影响识别的标签可使用无字表面。保持参考图身份和风格。')
+    if feedback:
+        prompt += '\n本次重点修正上一轮核对发现的问题：'+feedback[:1200]+'。请依据原始参考图纠正，不要重复上轮错误。'
+    return prompt
+
+
 @exclusive
 def generate_asset(out, aid, log=lambda *_:None, should_stop=lambda:False, force=False):
     out=Path(out)
@@ -174,35 +204,49 @@ def generate_asset(out, aid, log=lambda *_:None, should_stop=lambda:False, force
             def choose_reference():
                 result=_extract_json(vision.describe('你是资产证据核对员，只输出JSON。',
                     f'从图片中寻找实际可见的{KINDS[asset["kind"]]}：{asset["name"]}，{asset["description"]}。'
-                    '不要推测画外物件。返回 referenceId（最清晰且确实包含该资产的图片ID）；都没有则返回null。图片顺序ID：'
+                    '不要推测画外物件。返回 referenceId（最清晰且确实包含该资产的图片ID）；都没有则返回null。'
+                    '同时返回generationScope（single_object或scene_group；多件陈列或墙面悬挂组合必须scene_group），'
+                    'composition（仅描述实际构图、物件数量关系、排列方式和方向）、mustKeep（最多8条实际可见且必须保留的核心特征）。图片顺序ID：'
                     +json.dumps([r['id'] for r in refs],ensure_ascii=False),
                     [media_path(out,r['imagePath']) for r in refs]))
                 selected=next((r for r in refs if r['id']==result.get('referenceId')),None)
                 if selected is None: raise ValueError('资产在所引用的关键帧中不可见，请重新识别或手动导入正确参考图')
-                return selected
-            ref,_=run_model_task(choose_reference,label=f'资产「{asset["name"]}」参考图筛选',log=log,should_stop=should_stop,model_client=vision)
-        else: ref=refs[0]
+                return selected, generation_contract(asset,result)
+            (ref,contract),_=run_model_task(choose_reference,label=f'资产「{asset["name"]}」参考图筛选',log=log,should_stop=should_stop,model_client=vision)
+        else:
+            ref=refs[0]
+            contract=generation_contract(asset)
         reference=media_path(out,ref['imagePath'])
         source_label='用户上传的参考图' if ref.get('origin')=='uploaded' else '原片参考图'
-        layout={'character':'同一人物的清晰全身或半身角色设定图，保持脸型、发型、衣着和年龄，不添加陌生人物',
-                'scene':'原场景的干净环境设定图，保持空间结构、时代和重要装饰',
-                'object':'只呈现这一件原道具，保留外形、材质、颜色和细节；用简单中性背景，不添加人物、桌椅、其他道具或新组合场景' }[asset['kind']]
-        prompt=f'依据参考图片制作{KINDS[asset["kind"]]}设定图：{asset["name"]}。{asset["description"]}。{layout}。不添加文字、标注、标题，不仿造品牌或屏幕内容中的文字，屏幕采用无字画面。保持参考图身份和风格。'
+        feedback = asset.get('verificationFeedback','')
+        asset['generationContract'] = contract
+        asset['selectedReferenceId'] = ref['id']
+        prompt = asset_prompt(asset,contract,feedback)
+        history = []
         folder=Path(out)/'AI资产库';folder.mkdir(exist_ok=True)
         target=folder/f'{asset["kind"]}-{aid}.png'
         with tempfile.TemporaryDirectory(dir=folder) as temporary:
             candidate=Path(temporary)/'candidate.png'
             def action():
+                nonlocal prompt, feedback
+                prompt = asset_prompt(asset,contract,feedback)
                 payload=image.generate(prompt,reference_image=reference)
                 with Image.open(io.BytesIO(payload)) as picture:
                     picture.convert('RGB').save(candidate)
                 def verify():
                     return _extract_json(vision.describe('你是设定图核对员，只输出JSON。',
                     f'图片1是{source_label}，图片2是生成的独立{KINDS[asset["kind"]]}设定图。核对{asset["name"]}：{asset["description"]}。'
-                    '仅当人物身份/物件外形/场景结构符合参考图且没有明显畸变时返回 verified:true；否则false。'
+                    '判定以本次生成约束为准：'+json.dumps(contract,ensure_ascii=False)+'。'
+                    '单件道具允许中性背景；组合场景必须保留主要数量关系、排列、挂置方向和整体构图，不允许缩成单件。'
+                    '核对核心身份、形状、结构和明显畸变，不要求无关小装饰完全相同，也不要仅因未要求的标签或品牌小字缺失/无法辨识就判失败。'
                     '返回JSON verified(bool)和reason(string)。',[reference,candidate]))
                 verdict,_=run_model_task(verify,label=f'资产「{asset["name"]}」核对',log=log,should_stop=should_stop,model_client=vision)
+                history.append(dict(attempt=len(history)+1,verified=verdict.get('verified') is True,reason=str(verdict.get('reason',''))[:1200],prompt=prompt))
+                asset['generationHistory']=history
                 if verdict.get('verified') is not True:
+                    feedback=str(verdict.get('reason','未确认一致性'))[:1200]
+                    asset['verificationFeedback']=feedback
+                    log('delivery',f'资产「{asset["name"]}」核对未通过，将根据意见纠正构图：{feedback}')
                     raise ValueError('资产图核对未通过：'+str(verdict.get('reason','未确认一致性'))[:500])
                 return verdict
             verdict,_=run_model_task(action,label=f'资产设定图「{asset["name"]}」生成与核对',log=log,
@@ -211,6 +255,7 @@ def generate_asset(out, aid, log=lambda *_:None, should_stop=lambda:False, force
         asset.update(status='complete',imagePath=target.relative_to(out).as_posix(),generationPrompt=prompt,
                      generationRoute=getattr(image,'route_info',{}),verificationRoute=getattr(vision,'route_info',{}),verification=verdict)
         asset.pop('error',None)
+        asset.pop('verificationFeedback',None)
         log('delivery',f'资产设定图已交付：{asset["name"]}；核对模型：{route_label(vision)}')
     except Exception as error:
         asset.update(status='failed',error=str(error))

@@ -29,3 +29,11 @@
 - Use `app.browser_capture._runtime_log` for demo runtime logs. Keep `tests/test_demo_log_encoding.py` covering Chinese UTF-8 output under simulated CP936 and partially written characters. Review newly added process/log paths for the same omission before packaging.
 
 - Every Windows release must also produce `client/dist/videoAssistant-<version>-windows-x64.zip`. The automatic sync tool builds it from the verified EXE and includes the matching double-click checker, third-party license files, README and SHA-256. Validate ZIP CRC and the enclosed EXE hash before replacing an existing ZIP. Generating a ZIP/checker must read the release version dynamically; never hard-code a previous version. Treat old versioned ZIPs as release packages when cleaning up after a newer verified release.
+
+# Windows extraction incident and compatibility delivery
+
+- Customer 1.1.15 EXE had the official byte length but a different SHA-256; this proves content changed, but does not identify whether downloading, forwarding, storage, or another component caused it. Do not assert a specific cause from that fact alone.
+- 1.1.14 vs 1.1.16 comparison found 220 identical native runtime files (including OpenCV, Python and ORT); FFmpeg/ffprobe differed. The cv2 compressed block was also identical between 1.1.14 and 1.1.15. Official ZIPs and complete archive extraction passed. Windows runner frozen startup passed. These checks do not reproduce the affected customer's environment.
+- A real GitHub large-asset download subsequently failed locally with `unexpected EOF`. Retry interrupted or hash-mismatched downloads and never install a partial file. File length alone is insufficient. Keep full SHA-256 and CRC validation.
+- 1.1.17 adds `videoAssistant-<version>-portable-win64.zip`: a genuine PyInstaller onedir bundle, with EXE and `_internal` already expanded. It avoids cv2/DLL onefile startup extraction. A ZIP containing only a large onefile EXE does not provide this property.
+- Directory compatibility packaging must pass actual OpenCV/ORT loads, browser/editor captures, CheckFolder.cmd in non-UI mode, ZIP CRC and file manifest verification. Deliver the full folder and retain `_internal`. Directory mode does not cure a damaged ZIP or establish the incident root cause.
