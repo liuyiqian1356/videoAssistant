@@ -31,7 +31,7 @@ from .dedup.processor import (DEEP as MODE_DEEP_DEDUP, NORMAL as MODE_NORMAL,
                               SMART as MODE_SMART_DEDUP, PRESETS, VIDEO_MODES,
                               ProcessingCancelled, VideoSettings, probe, process_video)
 from .media_tools import executable
-from .video_slicer import DEFAULT_SLICE_SECONDS, slice_video
+from .video_slicer import DEFAULT_SLICE_SECONDS, slice_video, plan_segments
 from .video_merge import prepare_episode_groups, prepare_full_series
 from .storyboard import package_assets, workbench
 from .storyboard.ffmpeg_tools import cut_clip, probe_duration_seconds
@@ -288,17 +288,20 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
             try:
                 segment_seconds = settings.long_video_segment_minutes * 60
                 full_duration = probe(path)["duration"]
-                if full_duration <= segment_seconds:
-                    log("delivery", f"整剧时长 {full_duration / 60:.1f} 分钟未超过分段时长 {settings.long_video_segment_minutes} 分钟，无需切片")
+                minimum_tail = (settings.long_video_min_tail_minutes or 2)*60
+                ranges = plan_segments(full_duration, segment_seconds, minimum_tail)
+                if len(ranges) <= 1:
+                    log("delivery", f"整剧时长 {full_duration / 60:.1f} 分钟，按末集最低 {minimum_tail/60:g} 分钟规则保留为一个视频，无需分段")
                     journal.record("video:full-series-segments", "video", "整剧固定时长分段",
-                                   video=path, pieces=[], skipped=True, reason="整剧时长不超过单段时长")
+                                   video=path, pieces=[], skipped=True, reason="时长不足分段或短尾并入后仅一段")
                     pieces = [path]
                 else:
                     pieces = slice_video(path, out_dir / "长剧分段", segment_seconds,
                                          prefix=_safe_name(req.title), category="分段", should_stop=should_stop,
-                                         encoder_mode=settings.encoder_mode, on_log=lambda message:log("main",message))
-                    short_tail = bool(pieces and probe(pieces[-1])["duration"] < 15 * 60)
-                    tail_note = "；最后一段不足15分钟，保留为独立尾段" if short_tail else ""
+                                         encoder_mode=settings.encoder_mode, on_log=lambda message:log("main",message),
+                                         min_tail_seconds=minimum_tail)
+                    merged_tail = ranges[-1][1] > segment_seconds + .001
+                    tail_note = f"；短尾已并入前集，末集 {ranges[-1][1]/60:.2f} 分钟（允许超过单段时长）" if merged_tail else ""
                     log("delivery", f"整剧已按每段 {settings.long_video_segment_minutes} 分钟切成 {len(pieces)} 段{tail_note}")
                     journal.record("video:full-series-segments", "video", "整剧固定时长分段", video=path, pieces=pieces)
                 if delivery_videos is not None:

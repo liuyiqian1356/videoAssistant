@@ -60,7 +60,8 @@ class VideoSettings:
     subtitle_top: float = 60.0
     subtitle_bottom: float = 98.0
     merge_full_series: bool = False
-    long_video_segment_minutes: int = 10
+    long_video_segment_minutes: int = 2
+    long_video_min_tail_minutes: int = 2  # legacy 0 also resolves to the 2-minute default
 
     def validate(self) -> None:
         values = (self.trim_head, self.trim_tail, self.speed, self.crop_percent,
@@ -94,6 +95,9 @@ class VideoSettings:
             raise ValueError("整剧合并设置无效")
         if not isinstance(self.long_video_segment_minutes, int) or isinstance(self.long_video_segment_minutes, bool) or not 2 <= self.long_video_segment_minutes <= 180:
             raise ValueError("长视频分段时长必须为 2～180 分钟")
+        if (not isinstance(self.long_video_min_tail_minutes, int) or isinstance(self.long_video_min_tail_minutes, bool)
+                or not 0 <= self.long_video_min_tail_minutes <= self.long_video_segment_minutes):
+            raise ValueError('末集最低时长应在1分钟至每段时长之间，0表示使用默认2分钟')
         if self.deinterlace not in {"auto", "off", "on"}:
             raise ValueError("去隔行模式无效")
         if self.encoder_mode not in {"auto", "cpu"} or not isinstance(self.subtitle_temporal,bool):

@@ -18,7 +18,7 @@ class FullSeriesDeliveryTests(unittest.TestCase):
                 film = root / 'film.mp4'
                 segments = [root / f'segment-{i}.mp4' for i in range(count)]
                 req = works.WorkRequest(root, root / 'output', '新剧名', mode=works.MODE_SMART_DEDUP,
-                    generated_synopsis='简介', video_settings=works.VideoSettings(merge_full_series=True))
+                    generated_synopsis='简介', video_settings=works.VideoSettings(merge_full_series=True,long_video_segment_minutes=10))
                 stack.enter_context(patch.object(works, 'list_videos', return_value=sources))
                 stack.enter_context(patch.object(works, 'executable', return_value='ffmpeg'))
                 stack.enter_context(patch.object(works, 'prepare_full_series', return_value=[master]))
@@ -38,7 +38,7 @@ class FullSeriesDeliveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             root = Path(tmp)
             req = works.WorkRequest(root, root / 'output', '新剧名', mode=works.MODE_SMART_DEDUP,
-                generated_synopsis='简介', video_settings=works.VideoSettings(merge_full_series=True))
+                generated_synopsis='简介', video_settings=works.VideoSettings(merge_full_series=True,long_video_segment_minutes=10))
             stack.enter_context(patch.object(works, 'list_videos', return_value=[root/'a.mp4']))
             stack.enter_context(patch.object(works, 'executable', return_value='ffmpeg'))
             stack.enter_context(patch.object(works, 'process_video', return_value=root/'film.mp4'))

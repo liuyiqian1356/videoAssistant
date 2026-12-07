@@ -54,7 +54,8 @@ class WorkPanel(ttk.Frame):
         self.video_settings = settings_store.load()
         initial_video_settings = self.video_settings.get(self.mode_var.get())
         self.full_series_var = tk.BooleanVar(value=bool(initial_video_settings and initial_video_settings.merge_full_series))
-        self.long_segment_var = tk.StringVar(value=str(initial_video_settings.long_video_segment_minutes if initial_video_settings else 10))
+        self.long_segment_var = tk.StringVar(value=str(initial_video_settings.long_video_segment_minutes if initial_video_settings else 2))
+        self.min_tail_var = tk.StringVar(value=str((initial_video_settings.long_video_min_tail_minutes or 2) if initial_video_settings else 2))
         self.cost_template_var = tk.StringVar(value="")
         self.mode_hint_var = tk.StringVar()
         self.selected_folders: list[Path] | None = None
@@ -177,25 +178,39 @@ class WorkPanel(ttk.Frame):
         self.slice_check = self._delivery_checks[2]
         self.editor_capture_check = self._delivery_checks[6]
         self.merge_frame = ttk.Frame(card, style="Card.TFrame")
-        self.merge_frame.grid(row=12, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.merge_frame.grid(row=12, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        validate_number=(self.register(lambda value: value=="" or (value.isascii() and value.isdecimal() and len(value)<=3)), "%P")
+        def number_entry(parent, variable):
+            return ttk.Entry(parent,width=5,justify="center",textvariable=variable,
+                             validate="key",validatecommand=validate_number)
         self.merge_group_frame = ttk.Frame(self.merge_frame, style="Card.TFrame")
-        self.merge_group_frame.pack(side="top", anchor="w")
-        ttk.Checkbutton(self.merge_group_frame, text="合并集数", variable=self.merge_episodes_var,
+        self.merge_group_frame.pack(fill="x",pady=(0,8))
+        ttk.Checkbutton(self.merge_group_frame,text="按集数合并",variable=self.merge_episodes_var,
                         style="Card.TCheckbutton").pack(side="left")
-        ttk.Label(self.merge_group_frame, text="每组", style="Card.TLabel").pack(side="left", padx=(8, 3))
-        self.merge_group_box = ttk.Spinbox(self.merge_group_frame, from_=2, to=99, width=4,
-                                           textvariable=self.merge_group_size_var, state="readonly")
+        ttk.Label(self.merge_group_frame,text="每",style="Card.TLabel").pack(side="left",padx=(12,5))
+        self.merge_group_box=number_entry(self.merge_group_frame,self.merge_group_size_var)
         self.merge_group_box.pack(side="left")
-        ttk.Label(self.merge_group_frame, text="集合成 1 集", style="Card.TLabel").pack(side="left", padx=(4, 0))
-        self.full_series_frame = ttk.Frame(self.merge_frame, style="Card.TFrame")
-        self.full_series_frame.pack(side="top", anchor="w", pady=(4, 0))
-        self.full_series_check = ttk.Checkbutton(self.full_series_frame, text="整部剧合并并分段",
-             variable=self.full_series_var, style="Card.TCheckbutton")
-        self.full_series_check.pack(side="left")
-        self.long_segment_box = ttk.Spinbox(self.full_series_frame, from_=2, to=180, increment=1, width=5,
-             textvariable=self.long_segment_var, state="readonly")
-        self.long_segment_box.pack(side="left", padx=(8, 0))
-        ttk.Label(self.full_series_frame, text="分钟 / 段", style="Card.TLabel").pack(side="left", padx=(3, 0))
+        ttk.Label(self.merge_group_frame,text="集合成 1 集",style="Card.TLabel").pack(side="left",padx=(5,0))
+        self.full_series_frame=ttk.Frame(self.merge_frame,style="Card.TFrame")
+        self.full_series_frame.pack(fill="x")
+        self.full_series_check=ttk.Checkbutton(self.full_series_frame,text="整剧合并后分段",
+                           variable=self.full_series_var,style="Card.TCheckbutton")
+        self.full_series_check.pack(anchor="w")
+        segment_fields=ttk.Frame(self.full_series_frame,style="Card.TFrame")
+        segment_fields.pack(anchor="w",padx=(25,0),pady=(7,0))
+        ttk.Label(segment_fields,text="每段时长",style="Card.TLabel").grid(row=0,column=0,sticky="w")
+        self.long_segment_box=number_entry(segment_fields,self.long_segment_var)
+        self.long_segment_box.grid(row=0,column=1,padx=(8,5))
+        ttk.Label(segment_fields,text="分钟",style="Card.TLabel").grid(row=0,column=2)
+        ttk.Label(segment_fields,text="末集下限",style="Card.TLabel").grid(row=0,column=3,padx=(20,0))
+        self.min_tail_box=number_entry(segment_fields,self.min_tail_var)
+        self.min_tail_box.grid(row=0,column=4,padx=(8,5))
+        ttk.Label(segment_fields,text="分钟",style="Card.TLabel").grid(row=0,column=5)
+        self.long_segment_box.bind("<FocusOut>",lambda _:self._sync_tail_bounds())
+        ttk.Label(self.full_series_frame,text="末集不足下限时并入前集，最后一集可超过每段时长。",
+                  style="Muted.TLabel",wraplength=440,justify="left").pack(anchor="w",padx=(25,0),pady=(7,0))
+        ttk.Label(self.merge_frame,text="两种方式任选其一；每段2–180分钟，按集数合并支持2–99集。",
+                  style="Muted.TLabel",wraplength=400,justify="left").pack(anchor="w",pady=(7,0))
         self.cost_template_label = ttk.Label(card, text="成本配置报告模板（可选）", style="Muted.TLabel")
         self.cost_template_label.grid(row=13, column=0, columnspan=2, sticky="w", pady=(8, 2))
         template_row = ttk.Frame(card, style="Card.TFrame")
@@ -246,7 +261,7 @@ class WorkPanel(ttk.Frame):
             widget.grid() if mode == works.MODE_WITH_TRANSCRIPT else widget.grid_remove()
         self.video_settings_btn.grid() if video_mode else self.video_settings_btn.grid_remove()
         if video_mode:
-            self.mode_hint_var.set("输出前会生成剧名和简介；固定时长素材按 10 秒分段。合并后交付按新集号生成，并自动裁掉高置信度的重复片尾，兼容慢放速度差。")
+            self.mode_hint_var.set("交付按最终集数生成。合并时会检测并去除重复片尾，支持慢放重复画面；素材默认每10秒一份。")
         elif mode == works.MODE_DUPLICATE_SCAN:
             self.mode_hint_var.set("报告区分文件完全相同与画面相似；画面相似不代表文件完全相同，源文件保留。")
         else:
@@ -258,8 +273,26 @@ class WorkPanel(ttk.Frame):
             self.merge_frame.grid()
         else:
             self.merge_frame.grid_remove()
-        self.merge_group_box.configure(state="readonly" if show and self.merge_episodes_var.get() else "disabled")
-        self.long_segment_box.configure(state="readonly" if show and self.full_series_var.get() else "disabled")
+        self.merge_group_box.configure(state="normal" if show and self.merge_episodes_var.get() else "disabled")
+        self.long_segment_box.configure(state="normal" if show and self.full_series_var.get() else "disabled")
+        self.min_tail_box.configure(state="normal" if show and self.full_series_var.get() else "disabled")
+
+    def _segment_values(self):
+        active=self.task_var.get()==works.TASK_VIDEO and self.full_series_var.get()
+        try:
+            segment=int(self.long_segment_var.get())
+            minimum=int(self.min_tail_var.get())
+            if not 2<=segment<=180 or not 1<=minimum<=segment:raise ValueError()
+            return segment,minimum
+        except (ValueError,tk.TclError):
+            if not active:return 2,2
+            raise ValueError('每段时长请输入2～180的整数；末集下限请输入1至每段时长之间的整数')
+
+    def _sync_tail_bounds(self):
+        try:
+            segment=int(self.long_segment_var.get())
+            if 2<=segment<=180 and int(self.min_tail_var.get())>segment:self.min_tail_var.set(str(segment))
+        except (ValueError,tk.TclError):pass
 
     def _on_merge_option(self, changed):
         if self.merge_episodes_var.get() and self.full_series_var.get():
@@ -273,10 +306,15 @@ class WorkPanel(ttk.Frame):
         mode = self.mode_var.get()
         if mode not in VIDEO_MODES:
             return
+        try:self._segment_values()
+        except ValueError as error:
+            messagebox.showwarning('检查分段参数',str(error),parent=self)
+            return
         result = edit_video_settings(self, mode, self.video_settings.get(mode))
         if result is not None:
             result = dataclasses.replace(result, merge_full_series=self.full_series_var.get(),
-                                          long_video_segment_minutes=int(self.long_segment_var.get()))
+                                          long_video_segment_minutes=self._segment_values()[0],
+                                          long_video_min_tail_minutes=self._segment_values()[1])
             self.video_settings[mode] = result
             try:
                 settings_store.save(self.video_settings)
@@ -405,18 +443,19 @@ class WorkPanel(ttk.Frame):
         mode = self.mode_var.get()
         if self.task_var.get() == works.TASK_VIDEO and mode in VIDEO_MODES:
             try:
-                segment_minutes = int(self.long_segment_var.get())
-                if not 2 <= segment_minutes <= 180:
+                segment_minutes,min_tail_minutes = self._segment_values()
+                if not 2 <= segment_minutes <= 180 or not 1<=min_tail_minutes<=segment_minutes:
                     raise ValueError()
                 base_settings = self.video_settings.get(mode, works.PRESETS.get(mode, works.PRESETS[works.MODE_SMART_DEDUP]))
                 self.video_settings[mode] = dataclasses.replace(
                     base_settings,
                     merge_full_series=self.full_series_var.get(),
                     long_video_segment_minutes=segment_minutes,
+                    long_video_min_tail_minutes=min_tail_minutes,
                 )
                 settings_store.save(self.video_settings)
             except (ValueError, tk.TclError):
-                messagebox.showwarning("提示", "长剧分段时长需在 2～180 分钟之间")
+                messagebox.showwarning("提示", "长剧分段时长需在2～180分钟之间，末集最低时长需在1分钟至每段时长之间")
                 return
             except OSError as exc:
                 messagebox.showerror("保存失败", f"合并设置未能保存：{exc}")
@@ -450,7 +489,8 @@ class WorkPanel(ttk.Frame):
                 video_settings=dataclasses.replace(
                     self.video_settings.get(mode, works.PRESETS.get(mode, works.PRESETS[works.MODE_SMART_DEDUP])),
                     merge_full_series=self.full_series_var.get(),
-                    long_video_segment_minutes=int(self.long_segment_var.get())),
+                    long_video_segment_minutes=self._segment_values()[0],
+                    long_video_min_tail_minutes=self._segment_values()[1]),
                 merge_episodes=merge_count,
             )
             for p, t in jobs

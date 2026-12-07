@@ -32,11 +32,29 @@ def _available(path: Path) -> Path:
     raise RuntimeError("输出文件名已用尽")
 
 
+
+def plan_segments(duration, seconds, min_tail_seconds=0):
+    """Keep contiguous ranges; fold only a short final tail into its predecessor."""
+    if not all(math.isfinite(v) for v in (duration, seconds, min_tail_seconds)) or duration<=0 or seconds<=0:
+        raise ValueError('视频与分段时长必须为有限正数')
+    if not 0<=min_tail_seconds<=seconds:
+        raise ValueError('末集最低时长不能超过每段时长')
+    ranges=[]
+    start=0.0
+    while start<duration-1e-7:
+        length=min(seconds,duration-start)
+        ranges.append((start,length));start+=length
+    if len(ranges)>1 and ranges[-1][1]<min_tail_seconds-1e-7:
+        previous=ranges[-2][0]
+        ranges[-2:]=[(previous,duration-previous)]
+    return ranges
+
+
 def slice_video(source: Path, output_root: Path, seconds: float,
                 prefix: str = "片段", category: str = "分镜",
                 should_stop: Callable[[], bool] = lambda: False,
                 on_piece: Callable[[Path], None] = lambda _path: None, *, reuse_existing=False,
-                encoder_mode="auto", on_log=lambda _message: None) -> list[Path]:
+                encoder_mode="auto", on_log=lambda _message: None, min_tail_seconds=0) -> list[Path]:
     if not math.isfinite(seconds) or not 0.5 <= seconds <= 10800:
         raise ValueError("切片时长必须在 0.5～10800 秒之间")
     info = probe(source)
@@ -44,12 +62,10 @@ def slice_video(source: Path, output_root: Path, seconds: float,
     target_dir.mkdir(parents=True, exist_ok=True)
     ffmpeg = executable("ffmpeg")
     pieces = []
-    count = math.ceil(info["duration"] / seconds)
-    for index in range(count):
+    ranges = plan_segments(info["duration"], seconds, min_tail_seconds)
+    for index, (start, length) in enumerate(ranges):
         if should_stop():
             raise ProcessingCancelled()
-        start = index * seconds
-        length = min(seconds, info["duration"] - start)
         if length < 0.08:
             break
         filename = f"{_safe_name(prefix)}_{_safe_name(category)}{index + 1:03}.mp4"

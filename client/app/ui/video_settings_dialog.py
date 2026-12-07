@@ -1,10 +1,12 @@
 """Settings editor for the local video processing modes."""
 from __future__ import annotations
 
+import dataclasses
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 from ..dedup.processor import PRESETS, VideoSettings
+from . import theme
 
 
 FIELDS = (
@@ -31,49 +33,89 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
     window = tk.Toplevel(parent)
     window.title(f"{mode}参数")
     window.transient(parent.winfo_toplevel())
-    window.resizable(False, False)
+    window.configure(bg=theme.BG)
+    window.resizable(True, True)
+    window.geometry('860x690')
+    window.minsize(790, 640)
+    if 'Card.Checkbutton.indicator' not in ttk.Style(window).element_names():
+        theme.apply(window._root())
     variables = {}
-    frame = ttk.Frame(window, padding=18)
+    frame = ttk.Frame(window, padding=(24,20))
     frame.pack(fill="both", expand=True)
+    frame.columnconfigure(0,weight=1)
+    frame.rowconfigure(1,weight=1)
+    heading=ttk.Frame(frame)
+    heading.grid(row=0,column=0,sticky='ew',pady=(0,16))
+    ttk.Label(heading,text='视频处理设置',style='Title.TLabel').pack(anchor='w')
+    ttk.Label(heading,text=f'{mode} · 按画质、画面和输出分别调整',foreground=theme.MUTED).pack(anchor='w',pady=(5,0))
+    tabs=ttk.Notebook(frame)
+    tabs.grid(row=1,column=0,sticky='nsew')
+    quality=ttk.Frame(tabs,padding=16);picture=ttk.Frame(tabs,padding=16);output=ttk.Frame(tabs,padding=16)
+    for page,title in ((quality,'画质增强'),(picture,'裁剪与变速'),(output,'编码与字幕')):tabs.add(page,text=title)
     choices = {
-        "deinterlace": {"auto": "自动（仅处理标记隔行的帧）", "off": "关闭", "on": "强制去梳齿"},
-        "encoder_mode": {"auto": "自动（硬件优先，失败回退CPU）", "cpu": "CPU（libx264）"},
-        "encoder_preset": {"fast": "快速", "medium": "均衡（推荐）", "slow": "精细（更慢）"},
+        'deinterlace': {'auto':'自动识别隔行画面','off':'关闭','on':'强制去梳齿'},
+        'encoder_mode': {'auto':'自动 · 硬件优先','cpu':'CPU · libx264'},
+        'encoder_preset': {'fast':'快速','medium':'均衡（推荐）','slow':'精细（更慢）'},
     }
-    auto_var = tk.BooleanVar(value=(current or PRESETS[mode]).auto_quality)
-    ttk.Checkbutton(frame, text="自动检测画质（逐集抽帧，自动设置降噪、锐化、亮度、色彩与码率）",
-                    variable=auto_var).grid(row=9, column=0, columnspan=4, sticky="w", pady=(10, 0))
-    erase_var = tk.BooleanVar(value=(current or PRESETS[mode]).erase_subtitles)
-    top_var = tk.StringVar(value=str((current or PRESETS[mode]).subtitle_top))
-    bottom_var = tk.StringVar(value=str((current or PRESETS[mode]).subtitle_bottom))
-    subtitles = ttk.Frame(frame)
-    subtitles.grid(row=10, column=0, columnspan=4, sticky="ew", pady=(10,0))
-    ttk.Checkbutton(subtitles, text="整片字幕擦除（本地 AI，处理较慢）", variable=erase_var).pack(side="left")
-    ttk.Label(subtitles, text="识别区域：距顶部").pack(side="left", padx=(12,0))
-    ttk.Entry(subtitles, textvariable=top_var, width=5).pack(side="left")
-    ttk.Label(subtitles, text="% 至").pack(side="left")
-    ttk.Entry(subtitles, textvariable=bottom_var, width=5).pack(side="left")
-    ttk.Label(subtitles, text="%；仅擦除区域内识别到的文字").pack(side="left")
-    temporal_var = tk.BooleanVar(value=(current or PRESETS[mode]).subtitle_temporal)
-    ttk.Checkbutton(frame,text="字幕时序稳定（运动补偿，减少闪烁；切镜和字幕变化时自动重置）",
-                    variable=temporal_var).grid(row=11,column=0,columnspan=4,sticky="w",pady=(8,0))
-    preset_var = tk.StringVar(value="自定义")
-    ttk.Label(frame, text="画质方案").grid(row=0, column=0, sticky="w")
-    selector = ttk.Combobox(frame, textvariable=preset_var, state="readonly", width=28,
-                           values=("保真（关闭增强）", "轻度增强", "噪点 / 压缩块较多", "灰暗 / 色彩寡淡", "运动边缘有梳齿"))
-    selector.grid(row=0, column=1, sticky="ew", pady=(0, 12))
-    for index, (field, label) in enumerate(FIELDS):
-        row, col = index % 8 + 1, index // 8 * 2
-        ttk.Label(frame, text=label).grid(row=row, column=col, sticky="w", pady=5, padx=(12 if col else 0, 0))
-        variable = tk.StringVar()
-        variables[field] = variable
-        if field in choices:
-            control = ttk.Combobox(frame, textvariable=variable, state="readonly", width=27,
-                                   values=tuple(choices[field].values()))
-        else:
-            control = ttk.Entry(frame, textvariable=variable, width=16)
-        control.grid(row=row, column=col + 1, sticky="ew", padx=(12, 0), pady=5)
-
+    labels=dict(FIELDS)
+    preset_var=tk.StringVar(master=window,value='自定义')
+    preset_row=ttk.Frame(quality,style='Card.TFrame',padding=(16,12));preset_row.pack(fill='x',pady=(0,12))
+    ttk.Label(preset_row,text='画质方案',style='Card.TLabel').pack(side='left')
+    selector=ttk.Combobox(preset_row,textvariable=preset_var,state='readonly',width=28,
+        values=('保真（关闭增强）','轻度增强','噪点 / 压缩块较多','灰暗 / 色彩寡淡','运动边缘有梳齿'))
+    selector.pack(side='left',padx=12,fill='x',expand=True)
+    base=current or PRESETS[mode]
+    auto_var=tk.BooleanVar(master=window,value=base.auto_quality)
+    auto_card=ttk.Frame(quality,style='Card.TFrame',padding=16);auto_card.pack(fill='x',pady=(0,12))
+    ttk.Checkbutton(auto_card,text='自动检测并优化画质',variable=auto_var,style='Card.TCheckbutton').pack(anchor='w')
+    ttk.Label(auto_card,text='逐集抽帧检测，自动调整降噪、锐化、亮度、色彩与码率。手动调节时请关闭。',
+        style='Muted.TLabel',wraplength=700).pack(anchor='w',padx=(25,0),pady=(6,0))
+    def columns(page):
+        row=ttk.Frame(page);row.pack(fill='both',expand=True)
+        row.columnconfigure((0,1),weight=1,uniform='settings');row.rowconfigure(0,weight=1)
+        return row
+    def card(parent,title,column=None):
+        box=ttk.Frame(parent,style='Card.TFrame',padding=16)
+        if column is None:box.pack(fill='both',expand=True)
+        else:box.grid(row=0,column=column,sticky='nsew',padx=(0,6) if column==0 else (6,0))
+        box.columnconfigure(1,weight=1)
+        ttk.Label(box,text=title,style='Section.TLabel').grid(row=0,column=0,columnspan=2,sticky='w',pady=(0,14))
+        return box
+    def fields(box,names):
+        for row,field in enumerate(names,1):
+            label=labels[field]
+            if field=='bitrate_mbps':label='目标码率（Mbps，≥4.2）'
+            ttk.Label(box,text=label,style='Card.TLabel',wraplength=170).grid(row=row,column=0,sticky='w',pady=8,padx=(0,12))
+            variable=tk.StringVar(master=window);variables[field]=variable
+            if field in choices:
+                control=ttk.Combobox(box,textvariable=variable,state='readonly',values=tuple(choices[field].values()),width=17)
+            else:control=ttk.Entry(box,textvariable=variable,width=11,justify='left')
+            control.grid(row=row,column=1,sticky='ew',pady=8)
+    row=columns(quality)
+    fields(card(row,'清晰度与层次',0),('denoise','sharpen','gamma'))
+    fields(card(row,'色彩与噪点',1),('brightness','contrast','saturation','noise'))
+    ttk.Label(quality,text='适度降噪和锐化更自然；过强可能丢失细节或产生白边。',foreground=theme.MUTED,wraplength=700).pack(anchor='w',pady=(12,0))
+    box=card(picture,'时间与画面')
+    fields(box,('trim_head','trim_tail','speed','crop_percent','fps'))
+    ttk.Label(box,text='帧率填0保留原帧率；裁剪和变速会影响最终时长。',style='Muted.TLabel',wraplength=650).grid(row=6,column=0,columnspan=2,sticky='w',pady=(14,0))
+    row=columns(output)
+    box=card(row,'编码输出',0)
+    fields(box,('bitrate_mbps','encoder_preset','encoder_mode','deinterlace'))
+    ttk.Label(box,text='自动模式优先硬件编码，不可用时回退CPU。成片视频码率最低4 Mbps。',style='Muted.TLabel',wraplength=310).grid(row=5,column=0,columnspan=2,sticky='w',pady=(14,0))
+    box=card(row,'字幕处理',1)
+    erase_var=tk.BooleanVar(master=window,value=base.erase_subtitles)
+    temporal_var=tk.BooleanVar(master=window,value=base.subtitle_temporal)
+    top_var=tk.StringVar(master=window,value=str(base.subtitle_top));bottom_var=tk.StringVar(master=window,value=str(base.subtitle_bottom))
+    ttk.Checkbutton(box,text='整片字幕擦除',variable=erase_var,style='Card.TCheckbutton').grid(row=1,column=0,columnspan=2,sticky='w')
+    ttk.Label(box,text='本地AI处理，耗时较长；原音轨保留。',style='Muted.TLabel',wraplength=310).grid(row=2,column=0,columnspan=2,sticky='w',pady=(6,16))
+    ttk.Label(box,text='识别区域（距顶部百分比）',style='Card.TLabel').grid(row=3,column=0,columnspan=2,sticky='w')
+    region=ttk.Frame(box,style='Card.TFrame');region.grid(row=4,column=0,columnspan=2,sticky='w',pady=(8,14))
+    ttk.Entry(region,textvariable=top_var,width=5).pack(side='left')
+    ttk.Label(region,text='%  至',style='Card.TLabel').pack(side='left',padx=6)
+    ttk.Entry(region,textvariable=bottom_var,width=5).pack(side='left')
+    ttk.Label(region,text='%',style='Card.TLabel').pack(side='left',padx=6)
+    ttk.Checkbutton(box,text='字幕时序稳定',variable=temporal_var,style='Card.TCheckbutton').grid(row=5,column=0,columnspan=2,sticky='w')
+    ttk.Label(box,text='运动补偿以减少闪烁，切镜或字幕变化时自动重置；仅在字幕擦除时生效。',style='Muted.TLabel',wraplength=310).grid(row=6,column=0,columnspan=2,sticky='w',pady=(6,0))
     def fill(settings: VideoSettings):
         auto_var.set(settings.auto_quality)
         erase_var.set(settings.erase_subtitles)
@@ -99,10 +141,6 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
             variables[field].set(choices[field][value] if field in choices else str(value))
 
     selector.bind("<<ComboboxSelected>>", apply_quality)
-    ttk.Label(frame, text="自动检测开启时覆盖下方画质参数；需要手动调整时请关闭。\n先降噪，再提亮调色，最后温和锐化。降噪过强会涂抹细节，锐化过强会出现白边。\n"
-              "自动去梳齿依赖视频隔行标记；标记不正确时可选强制。真实运动拖影无法靠锐化恢复。\n"
-              "6 Mbps 约 45 MB / 分钟（另计音频）；高清高帧率素材可提高码率。",
-              foreground="#64748b", wraplength=780).grid(row=12, column=0, columnspan=4, sticky="w", pady=(14, 0))
     result = None
 
     def save():
@@ -116,7 +154,7 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
                     values[field] = next(key for key, label in choices[field].items() if label == raw)
                 else:
                     values[field] = int(raw) if field in {"noise", "fps"} else float(raw)
-            candidate = VideoSettings(**values)
+            candidate = dataclasses.replace(base, **values)
             candidate.validate()
         except (ValueError, TypeError) as exc:
             messagebox.showwarning("参数有误", str(exc), parent=window)
@@ -125,10 +163,15 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
         window.destroy()
 
     buttons = ttk.Frame(frame)
-    buttons.grid(row=13, column=0, columnspan=4, sticky="ew", pady=(14, 0))
-    ttk.Button(buttons, text="恢复默认", command=lambda: fill(PRESETS[mode])).pack(side="left")
-    ttk.Button(buttons, text="取消", command=window.destroy).pack(side="right")
-    ttk.Button(buttons, text="保存", command=save).pack(side="right", padx=8)
+    buttons.grid(row=2,column=0,sticky='ew',pady=(18,0))
+    def reset():
+        fill(PRESETS[mode]);preset_var.set('自定义')
+    ttk.Button(buttons,text='恢复默认',command=reset).pack(side='left')
+    ttk.Button(buttons,text='取消',command=window.destroy).pack(side='right')
+    ttk.Button(buttons,text='保存设置',style='Accent.TButton',command=save).pack(side='right',padx=10)
+    window.update_idletasks()
+    width=max(860,window.winfo_reqwidth());height=max(690,window.winfo_reqheight())
+    window.geometry(f'{width}x{height}+{max(0,(window.winfo_screenwidth()-width)//2)}+{max(0,(window.winfo_screenheight()-height)//2)}')
     window.grab_set()
     window.wait_window()
     return result

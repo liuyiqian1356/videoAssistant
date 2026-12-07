@@ -28,8 +28,8 @@ def ensure_licensed() -> bool:
         return run_activation_flow()
     if state.status == gate.LOCKED_OUT:
         reason = {"revoked": "授权已被吊销", "expired": "授权已到期"}.get(state.detail, "授权状态异常")
-        messagebox.showerror("无法使用", f"{reason}，请联系客服或重新购买。")
-        return False
+        messagebox.showerror("需要重新激活", f"{reason}。点击确定后可输入有效卡密重新激活。")
+        return run_activation_flow(reason=reason)
     return False
 
 
