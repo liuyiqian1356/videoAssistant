@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from fractions import Fraction
+import math
 import os
 import shutil
 import subprocess
@@ -15,10 +17,10 @@ from PIL import Image
 
 from .dedup.processor import ProcessingCancelled, probe
 from .media_tools import executable
-from .dedup.processor import quality_args
+from .dedup.processor import quality_args, validate_av_timeline
 from .process_utils import hidden_process_options
 
-OVERLAP_ALGORITHM_VERSION = 2
+OVERLAP_ALGORITHM_VERSION = 3
 OVERLAP_SAMPLE_FPS = 4
 OVERLAP_WINDOW_SECONDS = 8
 OVERLAP_MIN_SECONDS = 1.5
@@ -120,7 +122,9 @@ def merge_episode_group(sources, target: Path, should_stop: Callable[[], bool] =
         if should_stop():
             raise ProcessingCancelled()
         try:
-            info.append(probe(path))
+            metadata=probe(path)
+            metadata["duration"]=metadata.get("video_duration") or metadata["duration"]
+            info.append(metadata)
         except Exception as exc:
             raise RuntimeError(f"读取合并素材 {index}/{len(sources)} 失败：{path}；{exc}") from exc
     for index, (trim, metadata) in enumerate(zip(tail_trims, info)):
@@ -135,7 +139,11 @@ def merge_episode_group(sources, target: Path, should_stop: Callable[[], bool] =
         frame_rate = "30/1"
     target = Path(target).resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
-    expected = sum(item["duration"] - trim for item, trim in zip(info, tail_trims))
+    rate = Fraction(frame_rate)
+    durations = [max(1, int(math.floor((item["duration"]-trim)*float(rate)+.5)))/float(rate)
+                 for item,trim in zip(info,tail_trims)]
+    expected = sum(durations)
+    on_progress("音画同步策略：统一帧时间轴与48 kHz采样；中间音轨无损，整剧只编码一次AAC，避免逐集累积延迟")
     bitrate = max(6, *(item.get("bit_rate", 0) / 1_000_000 for item in info))
     estimate = expected * (bitrate * 1_000_000 + 192000) / 8
     free = shutil.disk_usage(target.parent).free
@@ -201,24 +209,27 @@ def merge_episode_group(sources, target: Path, should_stop: Callable[[], bool] =
         base = [executable("ffmpeg"), "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
         parts = []
         for index, (source, metadata, trim) in enumerate(zip(sources, info, tail_trims)):
-            duration = metadata["duration"] - trim
-            name = f"part-{index:05d}.mp4"
+            duration = durations[index]
+            name = f"part-{index:05d}.mov"
             command = [*base, "-i", str(source.resolve())]
             if not metadata["has_audio"]:
                 command.extend(("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"))
             vf = (f"setpts=PTS-STARTPTS,scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos,"
                   f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps={frame_rate},format=yuv420p")
             command.extend(("-map", "0:v:0", "-map", "0:a:0" if metadata["has_audio"] else "1:a:0",
-                            "-vf", vf, "-af", "asetpts=PTS-STARTPTS,aresample=48000,apad",
+                            "-vf", vf, "-af", f"asetpts=PTS-STARTPTS,aresample=48000:async=1000:first_pts=0,apad,atrim=end_sample={round(duration*48000)},asetpts=N/SR/TB",
                             "-t", f"{duration:.6f}", "-c:v", "libx264", *quality_args(bitrate),
-                            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", name))
+                            "-pix_fmt", "yuv420p", "-video_track_timescale", str(rate.numerator),
+                            "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", name))
             run(command, f"统一素材 {index + 1}/{len(sources)}：{source.name}", folder)
+            validate_av_timeline(probe(folder/name), f"第{index+1}段规范化素材")
             parts.append(name)
         manifest = folder / "inputs.txt"
-        manifest.write_text("".join(f"file '{name}'\n" for name in parts), encoding="utf-8")
+        manifest.write_text("".join(f"file '{name}'\nduration {duration:.9f}\n" for name,duration in zip(parts,durations)), encoding="utf-8")
         staged = folder / "merged.mp4"
         run([*base, "-f", "concat", "-safe", "1", "-i", "inputs.txt", "-map", "0:v:0", "-map", "0:a:0",
-             "-c", "copy", "-movflags", "+faststart", str(staged)], "拼接整剧母片", folder)
+             "-c:v", "copy", "-af", "aresample=48000:async=1000:first_pts=0",
+             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(staged)], "拼接整剧母片", folder)
         if should_stop():
             raise ProcessingCancelled()
         result = probe(staged)
@@ -226,6 +237,8 @@ def merge_episode_group(sources, target: Path, should_stop: Callable[[], bool] =
             raise RuntimeError(f"合并结果校验失败：预期 {expected:.1f} 秒，实际 {result['duration']:.1f} 秒")
         if not result["has_audio"]:
             raise RuntimeError("合并结果校验失败：缺少音轨")
+        validate_av_timeline(result, "整剧母片")
+        on_progress(f"音画时间轴校验通过：画面 {result.get("video_duration",0):.3f} 秒，音轨 {result.get("audio_duration",0):.3f} 秒")
         os.replace(staged, target)
         return target
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from typing import Callable
 
-from .dedup.processor import ProcessingCancelled, quality_args, probe
+from .dedup.processor import ProcessingCancelled, quality_args, probe, validate_av_timeline
 from .media_tools import executable
 from .process_utils import hidden_process_options
 
@@ -58,6 +58,7 @@ def slice_video(source: Path, output_root: Path, seconds: float,
     if not math.isfinite(seconds) or not 0.5 <= seconds <= 10800:
         raise ValueError("切片时长必须在 0.5～10800 秒之间")
     info = probe(source)
+    info["duration"] = info.get("video_duration") or info["duration"]
     target_dir = output_root / _safe_name(source.stem)
     target_dir.mkdir(parents=True, exist_ok=True)
     ffmpeg = executable("ffmpeg")
@@ -87,8 +88,9 @@ def slice_video(source: Path, output_root: Path, seconds: float,
         command = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
                    "-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(source),
                    "-map", "0:v:0", "-map", "0:a:0?", "-vf",
-                   "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264",
+                   "setpts=PTS-STARTPTS,scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264",
                    *quality_args(max(6, info.get("bit_rate", 0) / 1_000_000)), "-pix_fmt", "yuv420p",
+                   "-af", f"asetpts=PTS-STARTPTS,aresample=48000:async=1000:first_pts=0,apad,atrim=duration={length:.9f}",
                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(staged)]
         def run(command):
             with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errors:
@@ -119,6 +121,7 @@ def slice_video(source: Path, output_root: Path, seconds: float,
                 raise RuntimeError(f"切片缺少音轨：{destination.name}")
             if (actual['width'],actual['height']) != (info['width']//2*2,info['height']//2*2):
                 raise RuntimeError(f"素材分辨率异常：{destination.name}")
+            validate_av_timeline(actual, destination.name)
             return actual
 
         try:

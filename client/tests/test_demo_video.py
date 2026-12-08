@@ -13,6 +13,7 @@ class DemoTests(unittest.TestCase):
         episodes=[{'shots':[dict(startMs=0,endMs=4000)]*2} for _ in range(50)]
         steps,duration=build_tour(episodes)
         self.assertLessEqual(duration,90)
+        self.assertTrue(any(step['kind']=='scripts' for step in steps))
         self.assertEqual(len([s for s in steps if s['kind']=='clip']),6)
         self.assertEqual(steps[0]['start'],0)
         self.assertEqual(duration,steps[-1]['start']+steps[-1]['seconds'])
@@ -37,3 +38,20 @@ class DemoTests(unittest.TestCase):
             with patch('app.demo_video.export_demo') as demo,patch('app.works.process_video',side_effect=AssertionError('no rerender')):
                 self.assertEqual(repair_pending(journal.path,lambda *_:None),0)
                 demo.assert_called_once()
+
+    def test_demo_waits_for_assets_and_script_without_blocking_asset_worker(self):
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp);asset_done=threading.Event();events=[]
+            req=WorkRequest(out,out,'title',mode=MODE_SCENES_OCR,deliver_report=False,
+                deliver_poster=False,deliver_engineering=False,deliver_storyboard=True,
+                deliver_assets=True,deliver_demo_video=True)
+            def script(*args,**kwargs):
+                if not asset_done.wait(3):raise AssertionError('asset worker blocked')
+                events.append('script')
+            def assets(*args,**kwargs):events.append('assets');asset_done.set()
+            def demo(*args,**kwargs):
+                self.assertIn('assets',events);self.assertIn('script',events);events.append('demo')
+            with patch('app.works._deliver_ai_storyboard',side_effect=script),patch('app.asset_library.export_assets',side_effect=assets),patch('app.demo_video.export_demo',side_effect=demo),patch('app.ai_storyboard.routing.vision_client',return_value=None):
+                _run_deliverables(req,[],out,lambda *_:None,lambda:False)
+            self.assertEqual(events,['assets','script','demo'])

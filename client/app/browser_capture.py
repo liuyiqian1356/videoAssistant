@@ -359,9 +359,11 @@ def _runtime_log(path):
 def record_page(url, target, duration, should_stop, progress=lambda value: None):
     """Render a source-backed automated tour as an MP4, atomically."""
     import math
-    from .dedup.processor import probe, quality_args, ProcessingCancelled
+    from .dedup.processor import probe, ProcessingCancelled
     from .media_tools import executable
     target = Path(target)
+    # Upload proof has a separate 10 MB limit; main episode bitrate rules do not apply.
+    proof_rate = min(2_000_000, int(9_000_000*8*.8/max(duration,1)))
     target.parent.mkdir(parents=True,exist_ok=True)
     while not _CAPTURE_LOCK.acquire(timeout=.2):
         if should_stop():
@@ -384,7 +386,8 @@ def record_page(url, target, duration, should_stop, progress=lambda value: None)
                         stdin=subprocess.DEVNULL,stdout=browser_log,stderr=browser_log,**hidden_process_options())
                     encoder = external_popen([executable('ffmpeg'),'-v','error','-nostdin','-y',
                         '-f','image2pipe','-framerate','12','-i','pipe:0','-an','-c:v','libx264',
-                        *quality_args(6,'medium'),'-pix_fmt','yuv420p','-movflags','+faststart',str(pending)],
+                        '-preset','medium','-b:v',str(proof_rate),'-maxrate',str(proof_rate),
+                        '-bufsize',str(proof_rate*2),'-pix_fmt','yuv420p','-movflags','+faststart',str(pending)],
                         stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=encoder_log,**hidden_process_options())
                     worker = external_popen([node,'-e',_RECORD,'--',str(profile/'DevToolsActivePort'),url,
                         '', 'window.demoReady === true', '', str(duration)],env=_browser_environment(),
@@ -423,6 +426,8 @@ def record_page(url, target, duration, should_stop, progress=lambda value: None)
                         raise RuntimeError(f'演示视频校验失败：预期 {expected:.2f} 秒，实际 {info}')
                     if should_stop():
                         raise ProcessingCancelled()
+                    if pending.stat().st_size>10_000_000:
+                        raise RuntimeError(f'制作证明视频超过上传限制：{pending.stat().st_size/1_000_000:.2f} MB（上限10 MB）')
                     pending.replace(target)
                     progress(100)
                 except Exception as error:

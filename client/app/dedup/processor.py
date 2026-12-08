@@ -123,7 +123,7 @@ class ProcessingCancelled(Exception):
 def probe(path: Path) -> dict:
     result = subprocess.run(
         [executable("ffprobe"), "-v", "error", "-show_entries",
-         "format=duration:stream=codec_type,width,height,bit_rate,avg_frame_rate", "-of", "json", str(path)],
+         "format=duration:stream=codec_type,width,height,bit_rate,avg_frame_rate,start_time,duration", "-of", "json", str(path)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, **hidden_process_options(),
     )
     data = json.loads(result.stdout)
@@ -133,7 +133,18 @@ def probe(path: Path) -> dict:
     duration = float(data["format"]["duration"])
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError(f"视频时长无效：{path.name}")
+    audios = [s for s in data.get("streams", []) if s.get("codec_type") == "audio"]
+    def seconds(stream, key):
+        try:
+            value = float(stream.get(key, 0))
+            return value if math.isfinite(value) else 0.0
+        except (ValueError, TypeError):
+            return 0.0
     return {
+        "video_duration": seconds(videos[0], "duration"),
+        "audio_duration": seconds(audios[0], "duration") if audios else 0.0,
+        "video_start": seconds(videos[0], "start_time"),
+        "audio_start": seconds(audios[0], "start_time") if audios else 0.0,
         "duration": duration,
         "width": int(videos[0]["width"]), "height": int(videos[0]["height"]),
         "bit_rate": int(videos[0].get("bit_rate", 0) or 0),
@@ -161,8 +172,7 @@ def _filters(settings: VideoSettings, width: int, height: int) -> list[str]:
         filters.append(f"unsharp=5:5:{settings.sharpen}:5:5:0")
     if settings.noise:
         filters.append(f"noise=alls={settings.noise}:allf=t+u")
-    if settings.speed != 1:
-        filters.append(f"setpts=(PTS-STARTPTS)/{settings.speed}")
+    filters.append(f"setpts=(PTS-STARTPTS)/{settings.speed}")
     if settings.fps:
         filters.append(f"fps={settings.fps}")
     filters.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
@@ -189,7 +199,7 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
         raise ValueError(f"未知视频处理模式：{mode}")
     settings.validate()
     info = probe(source)
-    remaining = info["duration"] - settings.trim_head - settings.trim_tail
+    remaining = (info.get("video_duration") or info["duration"]) - settings.trim_head - settings.trim_tail
     if remaining < 0.5:
         raise ValueError(f"裁剪后不足 0.5 秒：{source.name}")
     if should_stop():
@@ -212,9 +222,11 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
                "-vf", ",".join(filters), "-c:v", "libx264", *quality_args(max(settings.bitrate_mbps, info.get("bit_rate", 0) / 1_000_000), settings.encoder_preset),
                "-pix_fmt", "yuv420p"]
     if info["has_audio"]:
+        audio = "asetpts=PTS-STARTPTS,aresample=48000:async=1000:first_pts=0"
         if settings.speed != 1:
-            command += ["-af", f"atempo={settings.speed}"]
-        command += ["-c:a", "aac", "-b:a", "192k"]
+            audio += f",atempo={settings.speed}"
+        audio += f",apad,atrim=duration={remaining/settings.speed:.9f},asetpts=N/SR/TB"
+        command += ["-af", audio, "-c:a", "aac", "-b:a", "192k"]
     progress_path = staged.with_suffix(".progress")
     if on_progress:
         command += ["-progress", str(progress_path), "-stats_period", "0.25"]
@@ -270,6 +282,7 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
             raise RuntimeError("输出缺少音轨")
         if (rendered['width'],rendered['height']) != (info['width']//2*2,info['height']//2*2):
             raise RuntimeError("输出分辨率与预期不一致")
+        validate_av_timeline(rendered, "转码成片")
         return rendered
 
     try:
@@ -293,3 +306,15 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
     finally:
         staged.unlink(missing_ok=True)
         progress_path.unlink(missing_ok=True)
+
+
+def validate_av_timeline(info, label="输出视频", tolerance=.12):
+    """Reject timestamp drift; this does not claim to detect semantic lip sync."""
+    if not info.get('has_audio'):
+        return
+    video, audio = info.get('video_duration', 0), info.get('audio_duration', 0)
+    if video and audio and abs(video-audio)>tolerance:
+        raise RuntimeError(f'{label}音视频时间轴不一致：画面 {video:.3f} 秒，音轨 {audio:.3f} 秒，差 {audio-video:+.3f} 秒')
+    offset=info.get('audio_start',0)-info.get('video_start',0)
+    if abs(offset)>tolerance:
+        raise RuntimeError(f'{label}音视频起点不一致：音轨相对画面 {offset:+.3f} 秒')

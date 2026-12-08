@@ -11,7 +11,7 @@ from .dedup.processor import ProcessingCancelled, probe
 
 def build_tour(episodes):
     steps = [dict(kind='overview', seconds=8), dict(kind='assets', seconds=10),
-             dict(kind='episodes', seconds=6)]
+             dict(kind='episodes', seconds=6), dict(kind='scripts', seconds=8)]
     for i, episode in enumerate(episodes[:3]):
         for j, shot in enumerate(episode['shots'][:2]):
             steps.append(dict(kind='prompt', episode=i, shot=j, seconds=4))
@@ -29,7 +29,7 @@ def export_demo(out, title, videos, should_stop, log, progress):
     from .delivery_repair import load_analysis, save_analysis
     from .storyboard.pipeline import analyze_video
     from .ai_storyboard.routing import vision_client
-    from .browser_capture import serve_directory, record_page
+    from .browser_capture import serve_directory, record_page, capture_png
     out = Path(out)
     if not videos:
         raise RuntimeError('工程演示视频缺少可用剧集')
@@ -82,10 +82,16 @@ def export_demo(out, title, videos, should_stop, log, progress):
             shot['clipPath'] = clip.relative_to(root).as_posix()
         saved.write_text(json.dumps(episode,ensure_ascii=False),encoding='utf-8')
         episodes.append(episode)
+    missing=[f'第{e["episode"]}集分镜{s["index"]}' for e in episodes for s in e['shots'][:2] if not s.get('analysis',{}).get('prompt','').strip()]
+    if missing:
+        raise RuntimeError('制作证明缺少实际AI分镜提示词：'+ '、'.join(missing)+'；请先完成或修复视觉分析，不能用空白提示词作为生成证明')
     steps, duration = build_tour(episodes)
     data = dict(title=title, episodes=episodes, steps=steps, duration=duration,
                 episodeList=[dict(number=i,name=Path(p).name) for i,p in enumerate(videos,1)])
     data['assets'] = stage_assets(out, root, episodes)
+    data['scriptFiles'] = [dict(name=p.name, text=p.read_text(encoding='utf-8',errors='replace')[:30000])
+                           for p in sorted(out.glob('AI分镜_*.md')) if p.is_file()]
+    data['clipOrigin'] = '原视频片段；提示词和分析由AI生成'
     page = root/'index.html'
     template = (Path(__file__).parent/'assets/demo_workbench.html').read_text(encoding='utf-8')
     page.write_text(template.replace('__PROJECT_JSON__',json.dumps(data,ensure_ascii=False).replace('<','\\u003c')),encoding='utf-8')
@@ -94,7 +100,21 @@ def export_demo(out, title, videos, should_stop, log, progress):
     with serve_directory(root) as base:
         record_page(base+'/index.html',target,duration,should_stop,
                     lambda value: progress('工程演示 · 自动录制',value))
-    log('delivery',f'工程演示视频已交付：{target.name}')
+    log('delivery',f'工程演示视频已交付：{target.name}（{target.stat().st_size/1_000_000:.2f} MB，单文件不超过10 MB）')
+    # Screenshots are optional proof attachments; a screenshot failure must not discard the video.
+    with serve_directory(root) as base:
+        for kind,name in [('assets','AI制作证明_资产列表.png'),('scripts','AI制作证明_剧本分镜.png')]:
+            try:
+                image=out/name
+                if not capture_png(base+'/index.html?proof='+kind,image,should_stop,ready='window.proofReady === true'):
+                    raise RuntimeError('截图未完成')
+                if image.stat().st_size>10_000_000:
+                    image.unlink();raise RuntimeError('截图超过10 MB')
+                log('delivery',f'制作证明截图已交付：{name}')
+            except ProcessingCancelled:
+                raise
+            except Exception as error:
+                log('delivery',f'制作证明可选截图未完成（{kind}），证明视频已保留 — {error}')
     return target
 
 

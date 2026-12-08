@@ -427,7 +427,7 @@ def _run_deliverables_impl(req, videos, out_dir, log, should_stop,
                 journal.call("storyboard", "storyboard", "AI 分镜脚本", lambda: _deliver_ai_storyboard(req, out_dir, log, strict=True, should_stop=should_stop))
             except Exception as exc:
                 log("delivery", f"AI 分镜脚本生成失败 — {type(exc).__name__}：{exc}；其他交付继续")
-    background.submit(script_task)
+    script_future = background.submit(script_task)
 
     client = None
     need_engineering = req.deliver_engineering or req.deliver_assets
@@ -550,14 +550,22 @@ def _run_deliverables_impl(req, videos, out_dir, log, should_stop,
     def demo_task():
         if req.deliver_demo_video and not should_stop():
             try:
+                # The recording must include finished scripts/assets, not race their generation.
+                if script_future is not None:
+                    log("delivery", "工程演示：等待分镜脚本完成后整理制作证明，其他交付继续")
+                    script_future.result()
+                if should_stop():
+                    return
                 from .demo_video import export_demo
                 journal.call("demo-video", "demo-video", "工程演示视频", lambda: export_demo(
                     out_dir, req.title, videos, should_stop, log, progress), videos=videos)
             except Exception as exc:
                 if not should_stop():
                     log("delivery", f"工程演示视频生成失败 — {exc}")
-    background.submit(asset_task)
-    background.submit(demo_task)
+    def assets_then_demo():
+        asset_task()
+        demo_task()
+    background.submit(assets_then_demo)
 
     return ok, failed
 
