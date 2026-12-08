@@ -48,3 +48,21 @@ class BrowserRuntimeTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 browser_capture.capture_png("url", Path("out.png"), lambda: False, ready="true")
         self.assertFalse(browser_capture._CAPTURE_LOCK.locked())
+
+    def test_chromium_port_file_lock_partial_write_and_connection_retry(self):
+        import subprocess
+        from app.fablecut_service import _node_executable
+        code=browser_capture._CAPTURE.split('  const launchDeadline=',1)[1].split('  const socket =',1)[0]
+        code='  const launchDeadline='+code
+        script=r'''
+let reads=0,requests=0;
+const fs={readFileSync:()=>{reads++;if(reads===1){const e=Error('locked');e.code='EBUSY';throw e}return reads===2?'':'9222\n';}};
+const portFile='fixture',sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const fetch=async()=>{requests++;if(requests===1)throw TypeError('fetch failed');return {ok:true,json:async()=>({webSocketDebuggerUrl:'ws://fixture'})};};
+(async()=>{
+'''+code+r'''
+if(reads!==4||requests!==2||target.webSocketDebuggerUrl!=='ws://fixture')throw Error('startup retries failed');
+})().catch(e=>{console.error(e);process.exit(1)});
+'''
+        result=subprocess.run([_node_executable(),'-e',script],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=20)
+        self.assertEqual(result.returncode,0,result.stderr)

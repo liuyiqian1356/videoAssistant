@@ -32,10 +32,27 @@ async function capture() {
   console.error("截图阶段：" + stage);
   if (typeof WebSocket !== "function") throw new Error("截图需要内置 Node.js 运行时或 Node.js 22+");
   const launchDeadline=Date.now()+12000;
-  while (!fs.existsSync(portFile)){if(Date.now()>launchDeadline)throw Error('浏览器启动后12秒内未创建调试端口');await sleep(100)}
-  const port = fs.readFileSync(portFile, "utf8").split("\n")[0];
-  const target = await fetch("http://127.0.0.1:" + port + "/json/new?about:blank",
-                             {method: "PUT", signal:AbortSignal.timeout(12000)}).then(r => r.json());
+  let target, launchError='调试端口文件尚未就绪';
+  while (Date.now()<launchDeadline) {
+    try {
+      const port=fs.readFileSync(portFile,'utf8').split('\n')[0].trim();
+      if (!/^\d+$/.test(port) || Number(port)<1 || Number(port)>65535) {
+        launchError='调试端口文件仍在写入';
+      } else {
+        const response=await fetch('http://127.0.0.1:'+port+'/json/new?about:blank',
+          {method:'PUT',signal:AbortSignal.timeout(Math.max(1,Math.min(3000,launchDeadline-Date.now())))});
+        if (!response.ok) throw Error('调试服务HTTP '+response.status);
+        const value=await response.json();
+        if (!value.webSocketDebuggerUrl) throw Error('调试服务尚未返回页面连接');
+        target=value;break;
+      }
+    } catch(error) {
+      if (error.code && !['ENOENT','EBUSY','EPERM','EACCES'].includes(error.code)) throw error;
+      launchError=(error.code ? error.code+': ' : '')+error.message;
+    }
+    await sleep(100);
+  }
+  if (!target) throw Error('浏览器调试连接12秒内未就绪；最后原因：'+launchError);
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     socket.addEventListener("open", resolve, {once: true});
