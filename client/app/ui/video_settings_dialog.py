@@ -10,6 +10,7 @@ from . import theme
 
 
 FIELDS = (
+    ("dedup_strategy", "去重策略"),
     ("trim_head", "片头裁剪（秒）"),
     ("trim_tail", "片尾裁剪（秒）"),
     ("speed", "播放倍速（1～2）"),
@@ -53,6 +54,7 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
     quality=ttk.Frame(tabs,padding=16);picture=ttk.Frame(tabs,padding=16);output=ttk.Frame(tabs,padding=16)
     for page,title in ((quality,'画质增强'),(picture,'裁剪与变速'),(output,'编码与字幕')):tabs.add(page,text=title)
     choices = {
+        'dedup_strategy': {'adaptive':'自适应分段（试用）','fixed':'固定参数（兼容）'},
         'deinterlace': {'auto':'自动识别隔行画面','off':'关闭','on':'强制去梳齿'},
         'encoder_mode': {'auto':'自动 · 硬件优先','cpu':'CPU · libx264'},
         'encoder_preset': {'fast':'快速','medium':'均衡（推荐）','slow':'精细（更慢）'},
@@ -96,8 +98,8 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
     fields(card(row,'色彩与噪点',1),('brightness','contrast','saturation','noise'))
     ttk.Label(quality,text='适度降噪和锐化更自然；过强可能丢失细节或产生白边。',foreground=theme.MUTED,wraplength=700).pack(anchor='w',pady=(12,0))
     box=card(picture,'时间与画面')
-    fields(box,('trim_head','trim_tail','speed','crop_percent','fps'))
-    ttk.Label(box,text='帧率填0保留原帧率；裁剪和变速会影响最终时长。',style='Muted.TLabel',wraplength=650).grid(row=6,column=0,columnspan=2,sticky='w',pady=(14,0))
+    fields(box,('dedup_strategy','trim_head','trim_tail','speed','crop_percent','fps'))
+    ttk.Label(box,text='本版本在Mac和Windows均使用FFmpeg统一处理，未加载R50原生内核。自适应策略仅用于智能/深度去重；帧率填0保留原帧率。',style='Muted.TLabel',wraplength=650).grid(row=7,column=0,columnspan=2,sticky='w',pady=(14,0))
     row=columns(output)
     box=card(row,'编码输出',0)
     fields(box,('bitrate_mbps','encoder_preset','encoder_mode','deinterlace'))

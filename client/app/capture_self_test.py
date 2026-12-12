@@ -44,6 +44,8 @@ def main(folder):
             raise RuntimeError("Production engineering browser rendering failed: " + str(episode))
         if not capture_episode([sample], root / "剪辑器.png", "视频导入截图自检", lambda: False):
             raise RuntimeError("Editor capture cancelled")
+        from .dedup.self_test import run as check_dedup
+        report['dedup']=check_dedup(sample,root)
         report["success"] = True
     except Exception:
         report["error"] = traceback.format_exc()

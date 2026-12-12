@@ -146,12 +146,15 @@ def main() -> int:
     output.mkdir(exist_ok=True)
     result_path = output / "result.json"
     result_path.unlink(missing_ok=True)
-    smoke = subprocess.run([str(exe.resolve()), "--screenshot-self-test", str(output.resolve())], timeout=240)
+    smoke = subprocess.run([str(exe.resolve()), "--screenshot-self-test", str(output.resolve())], timeout=360)
     report = json.loads(result_path.read_text(encoding="utf-8")) if result_path.exists() else {}
     if smoke.returncode or not report.get("success"):
         print("Frozen screenshot self-test failed: " + json.dumps(report, ensure_ascii=False), file=sys.stderr)
         return 1
-    print("Frozen Chromium engineering + actual FableCut video screenshots passed")
+    if not report.get('dedup',{}).get('cancelPreservesOutput') or len(report.get('dedup',{}).get('outputs',[]))!=3:
+        print('Frozen dedup verification missing: '+json.dumps(report,ensure_ascii=False),file=sys.stderr)
+        return 1
+    print("Frozen Chromium/FableCut captures and fixed/adaptive dedup/sync/resume/cancellation passed")
     print(f"Verified onefile EXE: {exe} ({exe.stat().st_size:,} bytes)")
     return 0
 

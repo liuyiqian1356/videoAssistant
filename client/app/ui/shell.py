@@ -19,6 +19,8 @@ from .fablecut_panel import FableCutPanel
 from .project_panel import ProjectPanel
 from .source_scan_panel import SourceScanPanel
 from .poster_panel import PosterPanel
+from .highlight_panel import HighlightPanel
+from .report_proof_panel import ReportProofPanel
 from .work_panel import WorkPanel
 
 
@@ -130,6 +132,7 @@ class Shell(ttk.Frame):
             ]),
             ("独立创作", [
                 ("fablecut", "多轨视频剪辑", lambda p: FableCutPanel(p)),
+                ("highlights", "高光与钩子剪辑", lambda p: HighlightPanel(p)),
                 ("project", "制作工作台", lambda p: ProjectPanel(p)),
                 ("storyboard", "AI 分镜创作", lambda p: _plain(AIStoryboardFrame)(p, "AI 分镜创作")),
                 ("poster", "独立海报生成", lambda p: PosterPanel(p)),
@@ -137,6 +140,7 @@ class Shell(ttk.Frame):
             ]),
             ("配置与工具", [
                 ("ai", "AI 配置", lambda p: AIConfigPage(p)),
+                ("report_proof", "报审与制作证明", lambda p: ReportProofPanel(p)),
                 ("cost", "成本报表", lambda p: _plain(CostReportFrame)(p, "成本报表")),
                 ("rename", "OCR 批量改名", lambda p: _plain(_ocr_rename)(p, "OCR 批量改名")),
             ]),
@@ -167,14 +171,28 @@ class Shell(ttk.Frame):
         tk.Label(brand, text=" V ", bg=theme.ACCENT, fg="white", font=(theme.FONT_FAMILY, 14, "bold")).pack(side="left")
         tk.Label(brand, text=APP_NAME, bg=theme.SIDEBAR, fg="white", font=(theme.FONT_FAMILY, 13, "bold")).pack(side="left", padx=10)
 
+        nav_host=tk.Frame(bar,bg=theme.SIDEBAR)
+        nav_host.pack(fill='both',expand=True)
+        nav_canvas=tk.Canvas(nav_host,bg=theme.SIDEBAR,highlightthickness=0,width=210)
+        nav_scroll=ttk.Scrollbar(nav_host,orient='vertical',command=nav_canvas.yview)
+        nav_scroll.pack(side='right',fill='y');nav_canvas.pack(side='left',fill='both',expand=True)
+        nav_canvas.configure(yscrollcommand=nav_scroll.set)
+        nav=tk.Frame(nav_canvas,bg=theme.SIDEBAR)
+        window_id=nav_canvas.create_window((0,0),window=nav,anchor='nw')
+        nav.bind('<Configure>',lambda _:nav_canvas.configure(scrollregion=nav_canvas.bbox('all')))
+        nav_canvas.bind('<Configure>',lambda e:nav_canvas.itemconfigure(window_id,width=e.width))
+        def wheel(event):
+            delta=1 if getattr(event,'num',None)==5 else -1 if getattr(event,'num',None)==4 else -1 if event.delta>0 else 1
+            nav_canvas.yview_scroll(delta,'units')
         for title, items in self.groups:
-            tk.Label(bar, text=title, bg=theme.SIDEBAR, fg=theme.SIDEBAR_MUTED, font=theme.FONT_SMALL, anchor="w").pack(
+            tk.Label(nav, text=title, bg=theme.SIDEBAR, fg=theme.SIDEBAR_MUTED, font=theme.FONT_SMALL, anchor="w").pack(
                 fill="x", padx=22, pady=(12, 4)
             )
             for key, label, _f in items:
-                lbl = ttk.Button(bar, text=label, style="Nav.TButton", command=lambda k=key: self.show(k), cursor="hand2")
+                lbl = ttk.Button(nav, text=label, style="Nav.TButton", command=lambda k=key: self.show(k), cursor="hand2")
                 lbl.pack(fill="x", padx=10, pady=1)
                 self._nav[key] = lbl
+                lbl.bind("<MouseWheel>",wheel);lbl.bind("<Button-4>",wheel);lbl.bind("<Button-5>",wheel)
 
         tk.Label(
             bar, text=f"版本 {APP_VERSION}\n{gate.expiry_text()}", bg=theme.SIDEBAR, fg=theme.SIDEBAR_MUTED,

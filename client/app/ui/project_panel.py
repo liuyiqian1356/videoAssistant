@@ -62,10 +62,11 @@ class ProjectPanel(ttk.Frame):
         self.asset_text=tk.Text(library,height=4,wrap='word',state='disabled');self.asset_text.pack(fill='x')
         foot=ttk.Frame(self);foot.pack(fill='x')
         self.demo_btn=ttk.Button(foot,text='按已保存内容重新生成演示视频',command=lambda:self.start(self.demo));self.demo_btn.pack(side='left')
+        self.proof_btn=ttk.Button(foot,text='导出结构化证明包',command=lambda:self.start(self.proof));self.proof_btn.pack(side='left',padx=8)
         ttk.Button(foot,text='停止',command=self.stop_event.set).pack(side='left',padx=10)
         ttk.Label(self,textvariable=self.status).pack(fill='x',pady=5)
         self.log=tk.Text(self,height=4,wrap='word',state='disabled');self.log.pack(fill='x');configure_log(self.log)
-        self.buttons=[self.choose_btn,self.refresh_btn,self.save_btn,self.png_btn,self.identify_btn,self.one_btn,self.all_btn,self.demo_btn,self.import_btn,self.bind_btn]
+        self.buttons=[self.choose_btn,self.refresh_btn,self.save_btn,self.png_btn,self.identify_btn,self.one_btn,self.all_btn,self.demo_btn,self.import_btn,self.bind_btn,self.proof_btn]
         self.play_timer=self.after(33,self.poll_playback)
         self.timer=self.after(150,self.poll)
 
@@ -277,6 +278,12 @@ class ProjectPanel(ttk.Frame):
                 self.logged_call('asset:'+asset['id'],'asset-image','资产图：'+asset['name'],
                     lambda a=asset:asset_library.generate_asset(out,a['id'],self.emit,self.stop_event.is_set,force=bool(aid)),asset_id=asset['id'])
             except Exception as error:self.emit('delivery',f'资产生成失败：{asset["name"]} — {error}')
+
+    def proof(self):
+        from ..proof_package import build_proof
+        return self.logged_call('proof-package','proof-package','结构化证明包',lambda:build_proof(
+            self.output_dir,self.output_dir.name,self.stop_event.is_set,self.emit,
+            lambda text,value:self.events.put(('status',text))))
 
     def demo(self):
         from ..demo_video import export_demo

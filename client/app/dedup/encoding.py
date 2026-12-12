@@ -39,7 +39,8 @@ def identity(ffmpeg):
 
 
 def select(ffmpeg, size, rate, preset, log):
-    choices=['h264_videotoolbox'] if sys.platform=='darwin' else ['h264_nvenc','h264_qsv','h264_amf']
+    from .backend import hardware_candidates
+    choices=hardware_candidates()
     binary=identity(ffmpeg)
     for codec in choices:
         key=(binary,codec,tuple(size),rate,preset)

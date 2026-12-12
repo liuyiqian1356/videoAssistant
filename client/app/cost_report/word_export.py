@@ -11,7 +11,7 @@ from .models import CostEntry
 from .service import grand_total, totals_by_category
 
 
-def export_docx(entries: list[CostEntry], out_path, title: str = "成本配置报告", template_path=None) -> Path:
+def export_docx(entries: list[CostEntry], out_path, title: str = "成本配置报告", template_path=None, *, report_profile=None) -> Path:
     # The selected .docx supplies the page styling and any cover/instructions;
     # generated report content is appended after its existing template content.
     doc = Document(str(template_path)) if template_path else Document()
@@ -41,14 +41,19 @@ def export_docx(entries: list[CostEntry], out_path, title: str = "成本配置�
     run.bold = True
     run.font.size = Pt(14)
 
+    if report_profile is not None:_append_profile(doc,report_profile)
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(out_path))
     return out_path
 
 
-def export_work_summary(out_path, title, episode_count, duration_seconds, template_path=None) -> Path:
+def export_work_summary(out_path, title, episode_count, duration_seconds, template_path=None, *, report_profile=None) -> Path:
     """Prepare a work-specific draft, leaving unverified financial fields open."""
+    from .. import report_settings
+    profile = report_profile if report_profile is not None else report_settings.snapshot()
+    if profile.get('_error'):raise ValueError(profile['_error'])
+    profile = report_settings.validate(profile)
     doc = Document(str(template_path)) if template_path else Document()
     heading = doc.add_heading("成本配置比例情况报告", level=1)
     heading.alignment = 1
@@ -58,10 +63,23 @@ def export_work_summary(out_path, title, episode_count, duration_seconds, templa
     for cell, value in zip(table.rows[0].cells, ("序号", "微短剧名称", "集数和总时长", "总投资额", "演员总片酬占比")):
         cell.text = value
     duration = f"{duration_seconds / 60:.2f} 分钟" if duration_seconds is not None else "待填写"
-    for cell, value in zip(table.rows[1].cells, ("1", title, f"{episode_count} 集，总时长 {duration}", "待填写", "待填写")):
+    for cell, value in zip(table.rows[1].cells, ("1", title, f"{episode_count} 集，总时长 {duration}", (profile["investment_wan"]+" 万元") if profile["investment_wan"] else "待填写", (profile["actor_pay_percent"]+" %") if profile["actor_pay_percent"] else "待填写")):
         cell.text = value
-    doc.add_paragraph("报审机构：________________")
-    doc.add_paragraph("法定代表人或总编辑：________________")
-    doc.add_paragraph("填报日期：________________")
+    _append_profile(doc,profile)
+    Path(out_path).parent.mkdir(parents=True,exist_ok=True)
     doc.save(str(out_path))
     return Path(out_path)
+
+
+def _append_profile(doc,profile):
+    from .. import report_settings
+    from docx.shared import Inches
+    profile=profile if profile is not None else report_settings.snapshot()
+    if profile.get('_error'):raise ValueError(profile['_error'])
+    p=report_settings.validate(profile)
+    doc.add_paragraph('报审机构：'+(p['institution'] or '待填写'))
+    doc.add_paragraph(f"总投资额：{p['investment_wan'] or '待填写'} 万元；演员总片酬占比：{p['actor_pay_percent'] or '待填写'} %")
+    doc.add_paragraph(p['signatory_role']+'：'+(p['signatory'] or '待填写'))
+    for key,width in [('signature',1.5),('seal',1.6)]:
+        if p[key]:doc.add_picture(p[key],width=Inches(width))
+    doc.add_paragraph('填报日期：'+(p['report_date'] or datetime.date.today().isoformat()))

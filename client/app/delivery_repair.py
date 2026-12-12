@@ -138,7 +138,7 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
     out = journal.path.parent
     workbench._BROWSER_FAILURES.pop(str((out / "AI分镜工程图").resolve()), None)
     videos = works.list_videos(req.input_dir)
-    priority = {"merge": -1, "video": 0, "analysis": 1, "slices": 2, "editor": 3, "report": 5, "engineering": 6, "index": 7, "asset-catalog": 8, "asset-image": 9, "demo-video": 10}
+    priority = {"merge": -1, "video": 0, "analysis": 1, "slices": 2, "editor": 3, "report": 5, "engineering": 6, "index": 7, "asset-catalog": 8, "asset-image": 9, "demo-video": 10, "proof-package": 20}
     snapshot = sorted(journal.failures, key=lambda item: priority.get(item[1]["kind"], 4))
     if not any(step["kind"] == "merge" for _, step in snapshot) and req.merge_episodes > 1:
         videos = works.prepare_episode_groups(videos, out, req.merge_episodes, journal, log, should_stop, progress)
@@ -182,6 +182,9 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
             elif kind == "asset-image":
                 from .asset_library import generate_asset
                 generate_asset(out, step['asset_id'], log, should_stop)
+            elif kind == "proof-package":
+                # Finalize once, after every dependency repair below.
+                continue
             elif kind == "demo-video":
                 from .demo_video import export_demo
                 export_demo(out, req.title, [Path(p) for p in step.get("videos", [])] or videos,
@@ -253,9 +256,9 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
                 if req.mode in works.VIDEO_MODES:
                     works.export_cost_png(req.input_dir, out, req.title, str(len(videos)),
                         sum(works.probe_duration_seconds(v) for v in videos), req.cost_template_path, should_stop,
-                        reuse_source=not bool(req.generated_synopsis))
+                        reuse_source=not bool(req.generated_synopsis), report_profile=(works._report_snapshot() if (req.report_profile or {}).get("_error") else req.report_profile))
                 else:
-                    works.export_cost_docx(works.cost_service.list_entries(), out/f"{works._safe_name(req.title)}_成本配置报告.docx", template_path=req.cost_template_path)
+                    works.export_cost_docx(works.cost_service.list_entries(), out/f"{works._safe_name(req.title)}_成本配置报告.docx", template_path=req.cost_template_path, report_profile=(works._report_snapshot() if (req.report_profile or {}).get("_error") else req.report_profile or works._report_snapshot()))
             elif kind == "index":
                 root=out/"AI分镜工程图"
                 episodes = [item for p in sorted(root.glob("episode-*.json"))
@@ -272,4 +275,6 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
             details = {k:v for k,v in step.items() if k not in ("kind","label","status","error")}
             journal.record(key,step["kind"],label,error=str(exc),**details)
             log("delivery", f"修复失败：{label} — {exc}")
+    if (req.deliver_proof or any(s["kind"]=="proof-package" for _,s in snapshot)) and not should_stop():
+        works._export_proof(dataclasses.replace(req,deliver_proof=True),out,journal,log,should_stop,progress)
     return len(journal.failures)

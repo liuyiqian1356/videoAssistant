@@ -93,7 +93,7 @@ def slice_video(source: Path, output_root: Path, seconds: float,
                    "-af", f"asetpts=PTS-STARTPTS,aresample=48000:async=1000:first_pts=0,apad,atrim=duration={length:.9f}",
                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(staged)]
         def run(command):
-            with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errors:
+            with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as errors:
                 process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors,
                                            **hidden_process_options())
                 try:

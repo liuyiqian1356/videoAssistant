@@ -49,6 +49,7 @@ class WorkPanel(ttk.Frame):
         self.editor_capture_var = tk.BooleanVar(value=True)
         self.demo_video_var = tk.BooleanVar(value=False)
         self.assets_var = tk.BooleanVar(value=False)
+        self.proof_var = tk.BooleanVar(value=False)
         self.merge_episodes_var = tk.BooleanVar(value=False)
         self.merge_group_size_var = tk.StringVar(value="2")
         self.video_settings = settings_store.load()
@@ -169,6 +170,7 @@ class WorkPanel(ttk.Frame):
             ("剪辑器截图（PNG）", "剪辑器截图", self.editor_capture_var),
             ("工程演示视频（MP4）", "工程演示视频", self.demo_video_var),
             ("资产库与独立设定图（AI）", "资产库与设定图", self.assets_var),
+            ("结构化制作证明包（ZIP）", "结构化证明包", self.proof_var),
         )
         for i, (text, _, var) in enumerate(delivery_options):
             check = ttk.Checkbutton(card, text=text, variable=var, style="Card.TCheckbutton")
@@ -485,6 +487,7 @@ class WorkPanel(ttk.Frame):
                 deliver_editor_capture=self.editor_capture_var.get(),
                 deliver_demo_video=self.demo_video_var.get(),
                 deliver_assets=self.assets_var.get(),
+                deliver_proof=self.proof_var.get(),
                 cost_template_path=Path(self.cost_template_var.get()) if self.cost_template_var.get() else None,
                 video_settings=dataclasses.replace(
                     self.video_settings.get(mode, works.PRESETS.get(mode, works.PRESETS[works.MODE_SMART_DEDUP])),

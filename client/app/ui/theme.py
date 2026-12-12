@@ -45,6 +45,7 @@ def apply(root):
     s.configure("Card.TFrame", background=CARD, bordercolor=BORDER, relief="flat", borderwidth=0)
     s.configure("TLabel", background=BG, foreground=TEXT)
     s.configure("Card.TLabel", background=CARD)
+    s.configure("PageSection.TLabel",background=BG,foreground=TEXT,font=FONT_SECTION)
     s.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=FONT_SMALL)
     s.configure("Title.TLabel", font=FONT_TITLE)
     s.configure("Section.TLabel", background=CARD, font=FONT_SECTION)
@@ -116,6 +117,8 @@ def apply(root):
 
     s.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor=FIELD, borderwidth=0)
 
+    s.configure("Repair.TButton",foreground="#dc2626")
+    s.map("Repair.TButton",foreground=[("!disabled","#dc2626")])
     s.configure("Nav.TButton", background=SIDEBAR, foreground=SIDEBAR_TEXT, anchor="w", padding=(14, 9), font=FONT)
     s.map("Nav.TButton", background=[("pressed", SIDEBAR_ACTIVE), ("active", SIDEBAR_HOVER), ("focus", SIDEBAR_HOVER)], foreground=[("!disabled", SIDEBAR_TEXT)])
     s.configure("Selected.Nav.TButton", background=SIDEBAR_ACTIVE, foreground="white")

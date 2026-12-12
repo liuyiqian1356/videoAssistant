@@ -87,6 +87,8 @@ class WorkRequest:
     merge_episodes: int = 1
     deliver_demo_video: bool = False
     deliver_assets: bool = False
+    deliver_proof: bool = False
+    report_profile: dict | None = None
 
 
 def list_videos(folder: Path) -> list[Path]:
@@ -127,6 +129,8 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
     """Returns (videos_ok, videos_failed). Never raises for per-video or
     per-deliverable failures -- they're logged and counted instead, so one
     bad episode doesn't abort the whole work."""
+    if req.deliver_cost and req.report_profile is None:
+        req=dataclasses.replace(req,report_profile=_report_snapshot())
     videos = list_videos(req.input_dir)
     if (not isinstance(req.merge_episodes, int) or isinstance(req.merge_episodes, bool)
             or req.merge_episodes < 1 or req.merge_episodes > 99):
@@ -215,7 +219,7 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
         elif videos:
             log("delivery", "视频输出与交付内容并行处理，内容分析使用原始视频。")
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix="work-delivery") as pool:
-                delivery = pool.submit(_run_deliverables, req, videos, out_dir, log, should_stop, progress, journal=journal)
+                delivery = pool.submit(_run_deliverables, req, videos, out_dir, log, should_stop, progress, journal=journal, defer_proof=True)
                 ok, failed = _run_video_output(req, videos, out_dir, log, should_stop, progress, journal=journal)
                 if not delivery.done() and not should_stop():
                     progress("成片处理结束，正在完成交付内容", None)
@@ -223,6 +227,7 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
                     delivery.result()
                 except Exception as exc:
                     log("delivery", f"交付任务失败 — {exc}")
+            _export_proof(req,out_dir,journal,log,should_stop,progress)
         else:
             ok = failed = 0
         log("main", f"《{req.title}》处理结束：视频输出成功 {ok}，失败 {failed}")
@@ -349,8 +354,24 @@ def _deliver_video_assets(req, path, stem, index, total, out_dir, log, should_st
             log("delivery", f"{stem}：素材或剪辑器截图失败 — {exc}")
 
 
+def _report_snapshot():
+    from .report_settings import snapshot
+    try:return snapshot()
+    except Exception as error:return {'_error':'报审默认资料不可用：'+str(error)}
+
+
+def _export_proof(req,out,journal,log,stop,progress):
+    if not req.deliver_proof or stop():return
+    from .proof_package import build_proof
+    try:journal.call('proof-package','proof-package','结构化证明包',lambda:build_proof(out,req.title,stop,log,progress))
+    except Exception as error:
+        if not stop():log('delivery',f'结构化证明包生成失败 — {type(error).__name__}：{error}；其他交付保留')
+
+
 def _run_deliverables(req, videos, out_dir, log, should_stop,
-                      progress=lambda _stage, _percent: None, *, journal=None):
+                      progress=lambda _stage, _percent: None, *, journal=None, defer_proof=False):
+    if req.deliver_cost and req.report_profile is None:
+        req=dataclasses.replace(req,report_profile=_report_snapshot())
     # Analysis/engineering remain ordered; independent HTTP tasks have separate
     # bounded workers so a poster/script failure or retry never stalls analysis.
     futures = []
@@ -371,6 +392,8 @@ def _run_deliverables(req, videos, out_dir, log, should_stop,
                     log('delivery', f'独立交付子任务失败 — {type(exc).__name__}：{exc}；其他交付继续')
             if pending:
                 log('delivery', f'其他交付已推进，仍有 {len(pending)} 项独立交付正在完成或重试')
+    if not defer_proof:
+        _export_proof(req,out_dir,journal or Journal(out_dir/".delivery-state.json"),log,should_stop,progress)
     return result
 
 
@@ -413,7 +436,7 @@ def _run_deliverables_impl(req, videos, out_dir, log, should_stop,
                 if episode_count.strip() == str(len(videos)):
                     duration = sum(probe_duration_seconds(video) for video in videos)
                 path = export_cost_png(req.input_dir, out_dir, req.title, episode_count, duration,
-                                       req.cost_template_path, should_stop, reuse_source=not bool(req.generated_synopsis))
+                                       req.cost_template_path, should_stop, reuse_source=not bool(req.generated_synopsis), report_profile=req.report_profile)
                 if path:
                     log("delivery", f"成本配置 PNG 已交付：{path.name}")
             except Exception as exc:
@@ -430,7 +453,7 @@ def _run_deliverables_impl(req, videos, out_dir, log, should_stop,
     script_future = background.submit(script_task)
 
     client = None
-    need_engineering = req.deliver_engineering or req.deliver_assets
+    need_engineering = req.deliver_engineering or req.deliver_assets or req.deliver_proof
     if need_engineering and not should_stop():
         log("delivery", f"AI 分镜工程图任务已启用：{out_dir / 'AI分镜工程图'}")
         from .ai_storyboard.routing import vision_client, route_label
@@ -533,7 +556,7 @@ def _run_deliverables_impl(req, videos, out_dir, log, should_stop,
             entries = cost_service.list_entries()
             path = export_cost_docx(
                 entries, out_dir / f"{_safe_name(req.title)}_成本配置报告.docx",
-                template_path=req.cost_template_path,
+                template_path=req.cost_template_path, report_profile=req.report_profile or _report_snapshot(),
             )
             log("delivery", f"成本配置报告已生成：{path.name}（共 {len(entries)} 笔记账）")
         except Exception as e:

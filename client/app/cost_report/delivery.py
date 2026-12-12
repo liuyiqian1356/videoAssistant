@@ -16,16 +16,29 @@ from ..process_utils import hidden_process_options
 from .word_export import export_work_summary
 
 
-def export_cost_png(source, target, title, count, seconds, template, should_stop, *, reuse_source=True):
+def export_cost_png(source, target, title, count, seconds, template, should_stop, *, reuse_source=True, report_profile=None):
     if should_stop():
         return None
+    from .. import report_settings
+    profile=report_profile if report_profile is not None else report_settings.snapshot()
+    if profile.get('_error'):raise ValueError(profile['_error'])
+    profile=report_settings.validate(profile)
+    profile_id=report_settings.identity(profile)
+    marker=target/'.cost-report-state.json'
+    import json
+    signature=dict(title=title,count=str(count),seconds=seconds,profile=profile_id,
+                   template=str(template) if template else '', template_mtime=Path(template).stat().st_mtime_ns if template else 0)
     existing = sorted(target.glob("成本配置_*.png"))
-    if existing:
-        return existing[-1]
+    if existing and marker.is_file():
+        try:
+            state=json.loads(marker.read_text(encoding='utf-8'))
+            selected=target/state.get('file',existing[-1].name)
+            if state.get('signature',state)==signature and selected.parent.resolve()==target.resolve() and selected.is_file():return selected
+        except ValueError:pass
     supplied = sorted(source.glob("成本配置_*.png"))
     with tempfile.TemporaryDirectory(prefix="cost-report-", dir=target) as folder:
         temp = Path(folder)
-        if supplied and template is None and reuse_source:
+        if supplied and template is None and reuse_source and not any(profile.get(k) for k in ('institution','signatory','investment_wan','actor_pay_percent','seal','signature')):
             path = target / supplied[-1].name
             staged = temp / path.name
             with Image.open(supplied[-1]) as image:
@@ -38,20 +51,18 @@ def export_cost_png(source, target, title, count, seconds, template, should_stop
             path = target / f"成本配置_{timestamp}.png"
             staged = temp / path.name
             if template:
-                _render_template(temp, staged, title, count, seconds, template)
+                _render_template(temp, staged, title, count, seconds, template, profile)
             else:
-                page = temp / "report.html"
-                page.write_text(_draft_html(title, count, seconds), encoding="utf-8")
-                if not capture_png(page.resolve().as_uri(), staged, should_stop, full_page=True,
-                                   ready="document.fonts.status === 'loaded'"):
-                    return None
+                report_settings.render_cost_report(staged,title,count,seconds,profile)
         if should_stop():
             return None
         staged.replace(path)
+        from ..project_store import write_json
+        write_json(marker,dict(signature=signature,file=path.name))
         return path
 
 
-def _render_template(folder, target, title, count, seconds, template):
+def _render_template(folder, target, title, count, seconds, template, profile=None):
     import fitz
 
     candidates = [
@@ -63,7 +74,7 @@ def _render_template(folder, target, title, count, seconds, template):
     soffice = next((candidate for candidate in candidates if candidate and Path(candidate).is_file()), None)
     if not soffice:
         raise RuntimeError("将 Word 模板输出为成本配置 PNG 需要 LibreOffice。")
-    docx = export_work_summary(folder / "report.docx", title, count, seconds, template)
+    docx = export_work_summary(folder / "report.docx", title, count, seconds, template, report_profile=profile)
     profile = (folder / "lo-profile").resolve().as_uri()
     result = subprocess.run(
         [soffice, f"-env:UserInstallation={profile}", "--headless", "--convert-to", "pdf",

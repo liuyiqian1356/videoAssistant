@@ -28,7 +28,7 @@ def github_cli():
 
 
 def gh_json(gh, *args):
-    result = subprocess.run([gh, *args], check=True, capture_output=True, text=True)
+    result = subprocess.run([gh, *args], check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return json.loads(result.stdout)
 
 
@@ -225,7 +225,7 @@ def main():
         parser.error("--sha256 只能和 --archive 一起使用")
 
     version = subprocess.check_output(
-        [sys.executable, str(CLIENT / "tools/bump_version.py"), "--current"], text=True
+        [sys.executable, str(CLIENT / "tools/bump_version.py"), "--current"], text=True, encoding="utf-8", errors="replace"
     ).strip()
     exe = f"视频助手-{version}.exe"
     files = (exe, *SIDECARS)
@@ -240,10 +240,10 @@ def main():
             subprocess.run([gh, "auth", "status", "--hostname", "github.com"], check=True)
             if args.latest:
                 dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no", "--", "app"],
-                                                cwd=CLIENT, text=True).strip()
+                                                cwd=CLIENT, text=True, encoding="utf-8", errors="replace").strip()
                 if dirty:
                     raise ValueError("客户端源码尚有未提交修改，请先提交并推送本次发布，再自动匹配构建")
-            commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=CLIENT, text=True).strip() if args.latest else None
+            commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=CLIENT, text=True, encoding="utf-8", errors="replace").strip() if args.latest else None
             run_id = latest_run(gh, commit) if args.latest else args.run
             archive, digest = download_run(gh, run_id, version, stage, commit)
             if archive is not None:
@@ -262,7 +262,14 @@ def main():
         archive = build_zip(stage, version)
         checker = f"CheckPackage-{version}.cmd"
         portable = download_portable(gh,version,stage,commit) if not args.archive else None
-        extra = (portable.name,) if portable else ()
+        extra = ()
+        if portable:
+            if __package__:
+                from .make_portable_zip_check import build as make_zip_check
+            else:
+                from make_portable_zip_check import build as make_zip_check
+            zip_checker = make_zip_check(portable, stage / f"CheckPortableZip-{version}.cmd")
+            extra = (portable.name, zip_checker.name)
         for name in (*SIDECARS, exe, "视频助手.exe", f"videoAssistant-{version}.exe", "videoAssistant.exe", checker, archive.name, *extra):
             (stage / name).replace(dist / name)
     print(dist / exe)

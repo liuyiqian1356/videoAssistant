@@ -63,7 +63,11 @@ class VideoSettings:
     long_video_segment_minutes: int = 2
     long_video_min_tail_minutes: int = 2  # legacy 0 also resolves to the 2-minute default
 
+    dedup_strategy: str = "fixed"
+
     def validate(self) -> None:
+        if self.dedup_strategy not in {"adaptive", "fixed"}:
+            raise ValueError("去重策略必须为自适应分段或固定参数")
         values = (self.trim_head, self.trim_tail, self.speed, self.crop_percent,
                   self.brightness, self.contrast, self.saturation, self.denoise,
                   self.sharpen, self.gamma, self.bitrate_mbps, self.subtitle_top, self.subtitle_bottom)
@@ -123,8 +127,8 @@ class ProcessingCancelled(Exception):
 def probe(path: Path) -> dict:
     result = subprocess.run(
         [executable("ffprobe"), "-v", "error", "-show_entries",
-         "format=duration:stream=codec_type,width,height,bit_rate,avg_frame_rate,start_time,duration", "-of", "json", str(path)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, **hidden_process_options(),
+         "format=duration:stream=codec_type,width,height,bit_rate,avg_frame_rate,start_time,duration,nb_frames,sample_aspect_ratio", "-of", "json", str(path)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, timeout=30, **hidden_process_options(),
     )
     data = json.loads(result.stdout)
     videos = [s for s in data.get("streams", []) if s.get("codec_type") == "video"]
@@ -149,6 +153,8 @@ def probe(path: Path) -> dict:
         "width": int(videos[0]["width"]), "height": int(videos[0]["height"]),
         "bit_rate": int(videos[0].get("bit_rate", 0) or 0),
         "frame_rate": videos[0].get("avg_frame_rate", "30/1"),
+        "sample_aspect_ratio": videos[0].get("sample_aspect_ratio", "1:1"),
+        "frame_count": int(videos[0].get("nb_frames", 0)) if str(videos[0].get("nb_frames",0)).isdigit() else 0,
         "has_audio": any(s.get("codec_type") == "audio" for s in data.get("streams", [])),
     }
 
@@ -198,6 +204,9 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
     if mode not in VIDEO_MODES:
         raise ValueError(f"未知视频处理模式：{mode}")
     settings.validate()
+    from .backend import describe
+    backend=describe(settings.dedup_strategy)
+    if mode in (SMART,DEEP):on_log(f"去重后端：{backend['engineLabel']}；平台 {backend['systemLabel']} {backend['machine']}；策略 {backend['strategyLabel']}")
     info = probe(source)
     remaining = (info.get("video_duration") or info["duration"]) - settings.trim_head - settings.trim_tail
     if remaining < 0.5:
@@ -212,30 +221,61 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
     destination = directory / filename if filename else output_path(directory, source.stem, mode)
     if destination.resolve() == source.resolve() or (destination.exists() and destination.samefile(source)):
         raise ValueError("输出文件与源视频相同，请另选输出目录。")
-    with tempfile.NamedTemporaryFile(prefix=f".{source.stem}.", suffix=".mp4",
+    plan = cache_folder = None
+    source_state = source.stat()
+    if mode in (SMART, DEEP) and settings.dedup_strategy == 'adaptive':
+        from . import adaptive
+        plan, cache_folder = adaptive.prepare(source, info, settings, mode, directory, should_stop, on_log)
+        filter_option = adaptive.filter_file_option(ffmpeg)
+        result_path = cache_folder / 'result.json'
+        if destination.is_file() and result_path.is_file():
+            try:
+                cached = json.loads(result_path.read_text(encoding='utf-8'))
+                if cached.get('planKey') == plan['key'] and cached.get('outputName') == destination.name and cached.get('outputSHA256') == adaptive.digest(destination, should_stop):
+                    from .encoding import check_rate
+                    metadata=probe(destination);check_rate(metadata);validate_av_timeline(metadata)
+                    if abs(metadata['duration']-plan['clock']['seconds'])>.12:raise ValueError('缓存时长不符')
+                    if (metadata['width'],metadata['height'])!=(info['width']//2*2,info['height']//2*2):raise ValueError('缓存尺寸不符')
+                    after=source.stat()
+                    if (source_state.st_size,source_state.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):raise ValueError('复用校验期间源视频发生变化')
+                    on_log('自适应去重：已完成成片的指纹、码率和音画校验通过，直接复用')
+                    if on_progress:on_progress(100)
+                    return destination
+            except ProcessingCancelled:raise
+            except (OSError,ValueError,RuntimeError) as error:on_log('去重成片缓存未采用，重新处理：'+str(error))
+    with tempfile.NamedTemporaryFile(prefix=".dedup-render-", suffix=".mp4",
                                      dir=directory, delete=False) as handle:
         staged = Path(handle.name)
     filters = _filters(settings, info["width"], info["height"])
+    script_path = staged.with_suffix('.filter')
+    receipt_path = staged.with_suffix('.receipt.json')
+    expected = plan['clock']['seconds'] if plan else remaining / settings.speed
+    if plan:
+        try:
+            filters = adaptive.filters(plan, settings, info['width'], info['height'], filters)
+            script_path.write_text(','.join(filters), encoding='utf-8')
+        except BaseException:
+            staged.unlink(missing_ok=True);script_path.unlink(missing_ok=True)
+            raise
     command = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
-               "-y", "-ss", f"{settings.trim_head:.3f}", "-t", f"{remaining:.3f}",
+               "-y", *(["-ss", f"{settings.trim_head:.6f}"] if settings.trim_head else []), "-t", f"{remaining:.6f}",
                "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?",
-               "-vf", ",".join(filters), "-c:v", "libx264", *quality_args(max(settings.bitrate_mbps, info.get("bit_rate", 0) / 1_000_000), settings.encoder_preset),
+               *( [filter_option, str(script_path)] if plan else ["-vf", ",".join(filters)] ), "-c:v", "libx264", *quality_args(max(settings.bitrate_mbps, info.get("bit_rate", 0) / 1_000_000), settings.encoder_preset),
                "-pix_fmt", "yuv420p"]
     if info["has_audio"]:
         audio = "asetpts=PTS-STARTPTS,aresample=48000:async=1000:first_pts=0"
         if settings.speed != 1:
             audio += f",atempo={settings.speed}"
-        audio += f",apad,atrim=duration={remaining/settings.speed:.9f},asetpts=N/SR/TB"
+        audio += (f",apad,atrim=end_sample={plan['clock']['audioSamples']},asetpts=N/SR/TB" if plan else f",apad,atrim=duration={expected:.9f},asetpts=N/SR/TB")
         command += ["-af", audio, "-c:a", "aac", "-b:a", "192k"]
     progress_path = staged.with_suffix(".progress")
     if on_progress:
         command += ["-progress", str(progress_path), "-stats_period", "0.25"]
     command += ["-movflags", "+faststart", str(staged)]
-    expected = remaining / settings.speed
     def run(command):
         progress_offset = last_percent = 0
         progress_path.unlink(missing_ok=True)
-        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as errors:
+        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as errors:
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors,
                                        **hidden_process_options())
             try:
@@ -282,6 +322,8 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
             raise RuntimeError("输出缺少音轨")
         if (rendered['width'],rendered['height']) != (info['width']//2*2,info['height']//2*2):
             raise RuntimeError("输出分辨率与预期不一致")
+        if plan and rendered.get('frame_count') and rendered['frame_count']!=plan['clock']['frames']:
+            raise RuntimeError(f"输出帧数异常：预期 {plan['clock']['frames']}，实际 {rendered['frame_count']}")
         validate_av_timeline(rendered, "转码成片")
         return rendered
 
@@ -299,13 +341,39 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
                 os.replace(repaired, staged)
             finally:
                 repaired.unlink(missing_ok=True)
+        # The final subtitle pass is also checked before publication.
+        final_metadata=validate()
+        from .encoding import check_rate
+        check_rate(final_metadata)
+        if plan:
+            diagnostics=adaptive.assess(source,staged,plan,should_stop,on_log)
+            if diagnostics['qualityFailures']:
+                raise RuntimeError('自适应去重画质校验未通过：'+'；'.join(diagnostics['qualityFailures']))
+            after=source.stat()
+            if (source_state.st_size,source_state.st_mtime_ns)!=(after.st_size,after.st_mtime_ns):
+                raise RuntimeError('处理期间源视频发生变化，未发布成片，请重新运行')
+            from ..project_store import write_json
+            receipt=dict(engine=adaptive.VERSION,backend=backend,planKey=plan['key'],sourceSHA256=plan['sourceSHA256'],outputName=destination.name,
+                         outputSHA256=adaptive.digest(staged,should_stop),clock=plan['clock'],metadata=final_metadata,diagnostics=diagnostics)
+            write_json(receipt_path,receipt)
+        if should_stop():raise ProcessingCancelled()
         os.replace(staged, destination)
+        if plan:
+            try:
+                os.replace(receipt_path,destination.with_suffix('.dedup-report.json'))
+                write_json(cache_folder/'result.json',receipt)
+            except OSError as error:
+                # Published media is valid; prevent an older receipt describing newer bytes.
+                destination.with_suffix('.dedup-report.json').unlink(missing_ok=True)
+                on_log('去重诊断报告保存失败，已保留校验通过的成片：'+str(error))
         if on_progress:
             on_progress(100)
         return destination
     finally:
         staged.unlink(missing_ok=True)
         progress_path.unlink(missing_ok=True)
+        script_path.unlink(missing_ok=True)
+        receipt_path.unlink(missing_ok=True)
 
 
 def validate_av_timeline(info, label="输出视频", tolerance=.12):

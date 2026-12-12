@@ -54,11 +54,13 @@ def build(folder, version):
     print('Directory EXE bytes:', exe.stat().st_size, flush=True)
     with tempfile.TemporaryDirectory(prefix='portable-中文-', ignore_cleanup_errors=True) as temp:
         output=Path(temp)
-        result=subprocess.run([str(exe),'--screenshot-self-test',str(output)],timeout=240)
+        result=subprocess.run([str(exe),'--screenshot-self-test',str(output)],timeout=360)
         report=json.loads((output/'result.json').read_text(encoding='utf-8')) if (output/'result.json').is_file() else {}
         if result.returncode or not report.get('success') or not report.get('opencv') or not report.get('onnxruntime'):
             raise ValueError('Directory native-runtime self-test failed: '+json.dumps(report,ensure_ascii=False))
-        print('Directory OpenCV/ORT/Chromium/FableCut startup passed:',json.dumps(report,ensure_ascii=False),flush=True)
+        if not report.get('dedup',{}).get('cancelPreservesOutput') or len(report.get('dedup',{}).get('outputs',[]))!=3:
+            raise ValueError('Directory dedup self-test missing: '+json.dumps(report,ensure_ascii=False))
+        print('Directory OpenCV/ORT/Chromium/FableCut/dedup startup passed:',json.dumps(report,ensure_ascii=False),flush=True)
     for name in ('THIRD_PARTY_NOTICES.txt','FFmpeg-GPLv3-LICENSE.txt','ffmpeg-build-info.txt'):
         shutil.copyfile(folder.parent/name,folder/name)
     (folder/'README.txt').write_text(
