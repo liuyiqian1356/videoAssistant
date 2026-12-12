@@ -5,33 +5,37 @@ $clientRoot = Split-Path -Parent $PSScriptRoot
 $downloadDir = Join-Path $clientRoot 'build\ffmpeg-download'
 $extractDir = Join-Path $downloadDir 'extracted'
 $binDir = Join-Path $clientRoot 'vendor\ffmpeg\bin'
-$archiveName = 'ffmpeg-n9.0.2-982-g836df4e858-win64-gpl-9.0.zip'
-$releaseTag = 'autobuild-2026-11-27-12-42'
-$releaseUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/$releaseTag"
+$runtime = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'ffmpeg_runtime.json') -Raw | ConvertFrom-Json
+$archiveName = $runtime.archive
 $archivePath = Join-Path $downloadDir $archiveName
-$checksumsPath = Join-Path $downloadDir 'checksums.sha256'
 $bundleHashPath = Join-Path $binDir 'ffmpeg-build.sha256'
 $licensePath = Join-Path $binDir 'LICENSE.txt'
+$expectedHash = $runtime.sha256.ToUpperInvariant()
+if ($expectedHash -notmatch '^[A-F0-9]{64}$') { throw 'Invalid pinned FFmpeg archive hash' }
 
 New-Item -ItemType Directory -Force -Path $downloadDir, $binDir | Out-Null
-if (-not (Test-Path $archivePath)) {
-    Write-Host 'Downloading FFmpeg GPL static binaries (about 186 MiB)...'
-    Invoke-WebRequest -Uri "$releaseUrl/$archiveName" -OutFile $archivePath
+$verified = (Test-Path -LiteralPath $archivePath) -and ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash -eq $expectedHash)
+if (-not $verified) {
+    $pending = $archivePath + '.pending'
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            Write-Host "Downloading pinned FFmpeg runtime, attempt $attempt/3..."
+            Invoke-WebRequest -Uri $runtime.url -OutFile $pending -TimeoutSec 180
+            $downloadHash = (Get-FileHash -LiteralPath $pending -Algorithm SHA256).Hash
+            if ($downloadHash -ne $expectedHash) { throw "FFmpeg download hash mismatch: $downloadHash" }
+            Move-Item -LiteralPath $pending -Destination $archivePath -Force
+            $verified = $true
+            break
+        } catch {
+            Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue
+            if ($attempt -eq 3) { throw }
+            Write-Host "Runtime download not complete, retrying: $($_.Exception.Message)"
+            Start-Sleep -Seconds 2
+        }
+    }
 }
-if (-not (Test-Path $checksumsPath)) {
-    Invoke-WebRequest -Uri "$releaseUrl/checksums.sha256" -OutFile $checksumsPath
-}
-
-$checksumLine = Get-Content $checksumsPath | Where-Object { $_ -match [regex]::Escape($archiveName) } | Select-Object -First 1
-if (-not $checksumLine -or $checksumLine -notmatch '^([0-9a-fA-F]{64})\s+\*?') {
-    throw "Could not find SHA-256 for $archiveName in checksums.sha256"
-}
-$expectedHash = $Matches[1].ToUpperInvariant()
-$actualHash = (Get-FileHash -Algorithm SHA256 $archivePath).Hash.ToUpperInvariant()
-if ($actualHash -ne $expectedHash) {
-    Remove-Item -Force $archivePath
-    throw "FFmpeg archive SHA-256 mismatch (expected $expectedHash, got $actualHash)"
-}
+$actualHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToUpperInvariant()
+if (-not $verified -or $actualHash -ne $expectedHash) { throw 'Pinned FFmpeg archive hash mismatch' }
 
 if ((-not (Test-Path (Join-Path $binDir 'ffmpeg.exe'))) -or
     (-not (Test-Path (Join-Path $binDir 'ffprobe.exe'))) -or
@@ -52,6 +56,15 @@ if (-not (Test-Path $licensePath)) {
     Copy-Item $license.FullName $licensePath -Force
 }
 
+foreach ($tool in @('ffmpeg', 'ffprobe')) {
+    $binary = Join-Path $binDir "$tool.exe"
+    $property = $tool + 'SHA256'
+    $expectedBinaryHash = $runtime.$property
+    if ((Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash -ne $expectedBinaryHash) {
+        throw "Pinned $tool.exe SHA-256 mismatch"
+    }
+}
+
 $ffmpegVersionOutput = & (Join-Path $binDir 'ffmpeg.exe') -version
 if ($LASTEXITCODE -ne 0) { throw 'Bundled ffmpeg.exe failed its version check.' }
 $ffmpegVersion = $ffmpegVersionOutput[0]
@@ -59,7 +72,9 @@ $ffprobeVersionOutput = & (Join-Path $binDir 'ffprobe.exe') -version
 if ($LASTEXITCODE -ne 0) { throw 'Bundled ffprobe.exe failed its version check.' }
 $ffprobeVersion = $ffprobeVersionOutput[0]
 @(
-    "Archive: $releaseUrl/$archiveName"
+    "Archive: $($runtime.url)"
+    "Preserved from: $($runtime.sourceRelease)"
+    "Source EXE SHA-256: $($runtime.sourceExeSHA256)"
     "Archive SHA-256: $actualHash"
     $ffmpegVersion
     $ffprobeVersion

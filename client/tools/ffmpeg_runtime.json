@@ -1,0 +1,9 @@
+{
+  "archive": "videoAssistant-ffmpeg-n9.0.2-win64.zip",
+  "url": "https://github.com/liuyiqian1356/videoAssistant/releases/download/runtime-ffmpeg-n9.0.2-r1/videoAssistant-ffmpeg-n9.0.2-win64.zip",
+  "sha256": "c68bf7540751e743ee83fa6eb86402db0c514eef838f01c39482b046b4a88ef6",
+  "ffmpegSHA256": "ca822978e7a1561b3b533cd8867c86b69d8a6d37a2b8727c3c171f2d358a608b",
+  "ffprobeSHA256": "675dfc2dd18e86570b44415f91ddacd603e79dc7f2d25063ddc2a9471f24a69c",
+  "sourceRelease": "https://github.com/liuyiqian1356/videoAssistant/releases/tag/v1.1.20",
+  "sourceExeSHA256": "2264624ba6631aafad6a96e2ee2d22715f9ad8d82524c99af96781cc8aef374c"
+}
