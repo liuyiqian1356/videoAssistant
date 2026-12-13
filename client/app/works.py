@@ -33,6 +33,7 @@ from .dedup.processor import (DEEP as MODE_DEEP_DEDUP, NORMAL as MODE_NORMAL,
 from .media_tools import executable
 from .video_slicer import DEFAULT_SLICE_SECONDS, slice_video, plan_segments
 from .video_merge import prepare_episode_groups, prepare_full_series
+from .video_requirements import episode_stem,normalized_title,rename_episode,audit_outputs,journal_final_rows
 from .storyboard import package_assets, workbench
 from .storyboard.ffmpeg_tools import cut_clip, probe_duration_seconds
 from .storyboard.export import export_docx as export_analysis_docx
@@ -163,6 +164,11 @@ def run_work(req: WorkRequest, log: LogFn, should_stop: Callable[[], bool] = lam
         title, synopsis = identity
         req = dataclasses.replace(req, title=title, generated_synopsis=synopsis)
         log("main", f"新剧名：《{req.title}》")
+    if req.mode in VIDEO_MODES:
+        normalized=normalized_title(req.title)
+        if normalized!=req.title:
+            log("delivery",f"剧名规范化：{req.title} → {normalized}；提审时请填写规范后的剧名")
+            req=dataclasses.replace(req,title=normalized)
     out_dir = Path(req.output_dir) / _safe_name(req.title)
     if req.mode in VIDEO_MODES and out_dir.resolve() == req.input_dir.resolve():
         log("main", "输出作品目录与输入目录相同，请另选输出目录，避免覆盖源视频。")
@@ -287,7 +293,7 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
         progress(stage, 0)
         log("main", f"[{index}/{len(videos)}] {video.name}：开始{req.mode}")
         try:
-            stem = f"{_safe_name(req.title)}-全剧" if full_series else f"{_safe_name(req.title)}-第{index}集"
+            stem = f"{_safe_name(req.title)}-全剧" if full_series else episode_stem(req.title,index)
             episode_settings = settings
             episode_mode = req.mode
             override = journal.data.get('episode_overrides', {}).get(str(index)) if not full_series else None
@@ -300,6 +306,7 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
             reused = journal.reusable(key)
             if reused:
                 path = Path(journal.data['steps'][key]['target'])
+                if not full_series:path=rename_episode(path,req.title,index,journal)
                 log('main', f'{video.name}：复用已校验的成片，继续未完成交付')
             else:
                 path = process_video(video, out_dir, episode_mode, episode_settings, should_stop, filename=f"{stem}.mp4",
@@ -325,8 +332,9 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
                 ranges = plan_segments(full_duration, segment_seconds, minimum_tail)
                 if len(ranges) <= 1:
                     log("delivery", f"整剧时长 {full_duration / 60:.1f} 分钟，按末集最低 {minimum_tail/60:g} 分钟规则保留为一个视频，无需分段")
+                    path=rename_episode(path,req.title,1,journal)
                     journal.record("video:full-series-segments", "video", "整剧固定时长分段",
-                                   video=path, pieces=[], skipped=True, outputs=[path], reason="时长不足分段或短尾并入后仅一段")
+                                   video=path, pieces=[path], skipped=True, outputs=[path], reason="时长不足分段或短尾并入后仅一段")
                     pieces = [path]
                 else:
                     old_segments = journal.data['steps'].get('video:full-series-segments', {})
@@ -337,7 +345,8 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
                         slice_video(path, out_dir / "长剧分段", segment_seconds,
                                          prefix=_safe_name(req.title), category="分段", should_stop=should_stop,
                                          encoder_mode=settings.encoder_mode, on_log=lambda message:log("main",message),
-                                         min_tail_seconds=minimum_tail, reuse_existing=journal.resume, expected_hashes=expected))
+                                         min_tail_seconds=minimum_tail, reuse_existing=journal.resume, expected_hashes=expected,episode_title=req.title))
+                    pieces=[rename_episode(p,req.title,n,journal) for n,p in enumerate(pieces,1)]
                     failed += restore_segment_overrides(journal, pieces, restore_overrides, log, should_stop, progress)
                     merged_tail = ranges[-1][1] > segment_seconds + .001
                     tail_note = f"；短尾已并入前集，末集 {ranges[-1][1]/60:.2f} 分钟（允许超过单段时长）" if merged_tail else ""
@@ -353,6 +362,11 @@ def _run_video_output(req, videos, out_dir, log, should_stop, progress, *, journ
         if delivery_videos is not None:delivery_videos.append((index,path))
         _deliver_video_assets(req, path, stem, index, len(videos), out_dir, log,
                               should_stop, progress, journal)
+    if not should_stop():
+        try:
+            audit_outputs(out_dir,req.title,journal_final_rows(journal),log,should_stop)
+        except Exception as error:
+            if not should_stop():log('delivery',f'成片提审检查未完成 — {type(error).__name__}：{error}；成片已保留')
     return ok, failed
 
 
@@ -577,7 +591,7 @@ def _run_deliverables_impl(req, videos, out_dir, log, should_stop,
             progress(f"{stage} · 生成交付内容", None)
             if req.deliver_report and analysis_ok:
                 try:
-                    report_title = f"{_safe_name(req.title)}-第{i}集" if video_mode else video.stem
+                    report_title = episode_stem(req.title,i) if video_mode else video.stem
                     path = journal.call(f"report:{i}", "report", f"第{i}集分镜报告",
                         lambda: export_analysis_docx(analysis, out_dir / f"{report_title}_分镜分析.docx", title=f"{report_title} 分镜分析"), number=i, video=video)
                     log("delivery", f"分镜分析报告已生成：{path.name}")
@@ -633,7 +647,10 @@ def _run_deliverables_impl(req, videos, out_dir, log, should_stop,
                 # The recording must include finished scripts/assets, not race their generation.
                 if script_future is not None:
                     log("delivery", "工程演示：等待分镜脚本完成后整理制作证明，其他交付继续")
-                    script_future.result()
+                    try:
+                        script_future.result()
+                    except Exception as error:
+                        log("delivery", f"分镜脚本未完成 — {type(error).__name__}：{error}；工作台继续交付已有资料")
                 if should_stop():
                     return
                 from .demo_video import export_demo

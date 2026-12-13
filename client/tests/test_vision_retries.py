@@ -28,13 +28,13 @@ class VisionRetryTests(unittest.TestCase):
         result,attempts=analyze_shot(client,'prompt',[],lambda *x:logs.append(x),lambda:False,'镜头1')
         self.assertEqual(attempts,2);self.assertEqual(client.calls,2)
         self.assertIn('厨娘',result['shot_summary'])
-        self.assertTrue(any('重试 1/3' in x[1] for x in logs));self.assertFalse(any('原始内容' in x[1] for x in logs))
+        self.assertTrue(any('重试 1/1' in x[1] for x in logs));self.assertFalse(any('原始内容' in x[1] for x in logs))
 
     @patch('app.storyboard.vision_analysis._wait_retry',return_value=True)
-    def test_exactly_three_retries(self,wait):
+    def test_one_retry_bounds_visual_task_wait(self,wait):
         client=SequenceClient([ProviderError('timeout')]*4)
         with self.assertRaises(VisionAnalysisFailed) as caught:analyze_shot(client,'prompt',[],lambda *_:None,lambda:False,'镜头1')
-        self.assertEqual(client.calls,4);self.assertEqual(caught.exception.attempts,4);self.assertEqual(wait.call_count,3)
+        self.assertEqual(client.calls,2);self.assertEqual(caught.exception.attempts,2);self.assertEqual(wait.call_count,1)
 
     @patch('app.storyboard.vision_analysis._wait_retry',return_value=False)
     def test_cancel_during_backoff(self,wait):
@@ -50,7 +50,7 @@ class VisionRetryTests(unittest.TestCase):
             opener.open.side_effect=fail
             with patch('app.ai_storyboard.providers.urllib.request.build_opener',return_value=opener),patch('app.ai_storyboard.providers.time.sleep',side_effect=AssertionError('nested retry')):
                 with self.assertRaises(VisionAnalysisFailed):analyze_shot(client,'prompt',[frame],lambda *_:None,lambda:False,'镜头1')
-            self.assertEqual(opener.open.call_count,4);self.assertEqual(client.attempts,3)
+            self.assertEqual(opener.open.call_count,2);self.assertEqual(client.attempts,3)
 
     @patch('app.storyboard.vision_analysis._wait_retry',return_value=True)
     def test_failed_shot_is_journaled_and_only_it_is_repaired(self,wait):
@@ -72,11 +72,11 @@ class VisionRetryTests(unittest.TestCase):
             with patch.object(workbench,'extract_frame',side_effect=frame),patch.object(workbench,'capture_png',side_effect=capture):
                 episode=workbench.export_episode(out/'AI分镜工程图',1,video,analysis,client,lambda *_:None,lambda:False)
                 record_episode(journal,1,video,episode)
-                self.assertEqual(client.counts,{1:1,2:4})
+                self.assertEqual(client.counts,{1:1,2:2})
                 self.assertEqual(episode["shots"][1]["analysisRoute"]["source"],"personal")
                 self.assertEqual(journal.failures[0][1]['failed_shots'][0]['index'],2)
-                self.assertEqual(journal.failures[0][1]['failed_shots'][0]['attempts'],4)
+                self.assertEqual(journal.failures[0][1]['failed_shots'][0]['attempts'],2)
                 save_analysis(analysis,out/'.delivery-cache/analysis-0001.json');client.repaired=True
                 with patch('app.ai_storyboard.routing.vision_client',return_value=client):self.assertEqual(repair_pending(journal.path,lambda *_:None),0)
-                self.assertEqual(client.counts,{1:1,2:5})
+                self.assertEqual(client.counts,{1:1,2:3})
                 self.assertEqual(Journal(journal.path).data['steps']['engineering:1']['failed_shots'],[])

@@ -61,7 +61,7 @@ class ProjectPanel(ttk.Frame):
         self.asset_preview=ttk.Label(library,anchor='center');self.asset_preview.pack(fill='x')
         self.asset_text=tk.Text(library,height=4,wrap='word',state='disabled');self.asset_text.pack(fill='x')
         foot=ttk.Frame(self);foot.pack(fill='x')
-        self.demo_btn=ttk.Button(foot,text='按已保存内容重新生成演示视频',command=lambda:self.start(self.demo));self.demo_btn.pack(side='left')
+        self.demo_btn=ttk.Button(foot,text='更新HTML工作台与演示视频',command=lambda:self.start(self.demo));self.demo_btn.pack(side='left')
         self.proof_btn=ttk.Button(foot,text='导出结构化证明包',command=lambda:self.start(self.proof));self.proof_btn.pack(side='left',padx=8)
         ttk.Button(foot,text='停止',command=self.stop_event.set).pack(side='left',padx=10)
         ttk.Label(self,textvariable=self.status).pack(fill='x',pady=5)

@@ -22,6 +22,13 @@ class VisionAnalysisFailed(ModelTaskFailed):
 def analyze_shot(client, prompt, frames, log, should_stop, label):
     log("delivery", f"{label}：视觉分析调用 {route_label(client)}")
     client = single_attempt(client)
+    from ..ai_storyboard.providers import ChatClient
+    if isinstance(client,ChatClient):
+        client.timeout=min(client.timeout,45)
+        client.vision_max_side=768;client.vision_quality=76;client.output_token_limit=1800
+        host=__import__('urllib.parse',fromlist=['urlsplit']).urlsplit(client.base_url).hostname or ''
+        if host=='api.deepseek.com' or (host.startswith('ark.') and host.endswith('.volces.com')):
+            client.disable_thinking=True
     def action():
         result = _extract_json(client.describe(SYSTEM, prompt, frames))
         if not isinstance(result, dict):
@@ -32,7 +39,7 @@ def analyze_shot(client, prompt, frames, log, should_stop, label):
         return result
     try:
         return run_model_task(action, label=f"{label}：视觉分析", log=log, should_stop=should_stop,
-                              wait=_wait_retry, model_client=client)
+                              wait=_wait_retry, model_client=client,max_retries=1)
     except ModelTaskCancelled:
         return None
     except ModelTaskFailed as exc:

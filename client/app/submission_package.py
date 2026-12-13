@@ -41,11 +41,20 @@ def inspect_materials(folder,include_videos=True):
         video_steps=[step for step in steps.values() if step.get('kind')=='video' and step.get('number') is not None]
         current_numbers={int(step['number']) for step in video_steps if step.get('status')=='complete'}
         if video_steps:
-            videos=[p for p in videos if (match:=re.search(r'-第(\d+)集\.mp4$',p.name)) and int(match[1]) in current_numbers]
+            selected=[]
+            for step in video_steps:
+                if step.get('status')!='complete':continue
+                target=step.get('target')
+                if target:
+                    path=Path(target);selected.append(path if path.is_absolute() else root/path)
+                else:
+                    from .video_requirements import episode_number
+                    selected.extend(p for p in videos if episode_number(p.name)==int(step['number']))
+            videos=list(dict.fromkeys(selected))
     if include_videos:
         for path in videos:add(path,'成片')
     patterns={
-        '作品资料':['简介.txt','集数.txt'],
+        '作品资料':['简介.txt','集数.txt','成片提审检查.json','成片提审检查.txt'],
         '封面':['海报.jpg','海报.jpeg','海报.png'],
         '分镜材料':['*_分镜分析.docx','AI分镜_*.md'],
         '制作证明':['制作证明包.zip','AI制作证明_*.png','工程演示视频.mp4'],
@@ -53,6 +62,11 @@ def inspect_materials(folder,include_videos=True):
     for category,globs in patterns.items():
         for pattern in globs:
             for path in sorted(root.glob(pattern)):add(path,category)
+    from .demo_video import current_workbench_files
+    try:
+        for path in current_workbench_files(root,include_videos):
+            if path.relative_to(root).as_posix() not in files:add(path,'制作证明')
+    except (OSError,ValueError,TypeError) as error:issues.append('HTML工作台清单不可读：'+str(error))
     reports=sorted(root.glob('成本配置_*.png'));marker=root/'.cost-report-state.json'
     if marker.is_file():
         state=json.loads(marker.read_text(encoding='utf-8'));reports=[root/state['file']] if state.get('file') else reports[-1:]
@@ -78,11 +92,18 @@ def inspect_materials(folder,include_videos=True):
         for key,label in [('institution','报审机构'),('investment_wan','总投资额'),('actor_pay_percent','演员总片酬占比'),('signatory','签署人')]:
             if not str(profile.get(key,'')).strip():issues.append('本次报告资料未填写：'+label)
         if profile.get('_error'):issues.append('本次报告资料错误：'+str(profile['_error']))
+    from .video_requirements import inspect_episode,episode_number
+    title=journal.get('request',{}).get('title') or root.name
+    video_checks=[]
+    for index,path in enumerate(videos,1):
+        row=inspect_episode(path,title,episode_number(path.name) or index)
+        video_checks.append(row)
+        issues.extend(path.name+'：'+reason for reason in row['issues'])
     failures=[dict(label=s.get('label',key),error=clean(s.get('error',''))[:1200]) for key,s in steps.items() if s.get('status')=='failed']
     issues.extend('任务未完成：'+s['label']+' — '+s['error'] for s in failures)
     return dict(schema=1,title=root.name,createdAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                includeVideos=bool(include_videos),videoCount=len(videos),files=list(files.values()),issues=list(dict.fromkeys(issues)),
-                totalBytes=sum(row['bytes'] for row in files.values()),checksScope='文件存在性与任务记录检查；不代表平台审核通过或视频内容质量检测')
+                includeVideos=bool(include_videos),videoCount=len(videos),videoChecks=video_checks,files=list(files.values()),issues=list(dict.fromkeys(issues)),
+                totalBytes=sum(row['bytes'] for row in files.values()),checksScope='文件、任务记录、成片命名及截图所列大小/分辨率/视频码率/时长检查；不代表平台内容审核通过')
 
 
 def build_submission(folder,include_videos=True,should_stop=lambda:False,log=lambda *_:None,progress=lambda *_:None):

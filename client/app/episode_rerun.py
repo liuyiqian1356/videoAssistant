@@ -35,7 +35,7 @@ def episodes(journal):
         row=rows.setdefault(n,dict(number=n,source=str(Path(source).resolve()),target=None,segmented=False))
         if step['kind']=='video':
             row['source']=str(Path(source).resolve())
-            row['target']=step.get('target') or str(journal.path.parent/f"{works._safe_name(req['title'])}-第{n}集.mp4")
+            row['target']=step.get('target') or str(journal.path.parent/(works.episode_stem(req['title'],n)+".mp4"))
     if not rows and req.get('mode') not in works.VIDEO_MODES:
         rows={i:dict(number=i,source=str(p.resolve()),target=None,segmented=False)
               for i,p in enumerate(works.list_videos(Path(req['input_dir'])),1)}
@@ -161,12 +161,12 @@ def _run_plan(journal,plan,log,stop,progress):
         video=run('视频输出',lambda:works.process_video(source,target.parent,mode,settings,stop,filename=target.name,
                         on_progress=lambda p:progress(f'第{n}集独立重跑 · 视频输出',p),on_log=lambda m:log('main',m)))
         if video:
-            target=Path(video);video_changed=True
+            target=works.rename_episode(Path(video),req.title,n,journal);video_changed=True
             journal.data.setdefault('episode_overrides',{})[str(n)]=dict(mode=mode,settings=_json_value(settings));journal.save()
             if not row['segmented']:journal.record(f'video:{n}','video',f'第{n}集视频输出',number=n,video=source,target=target,outputs=[target],mode=mode,settings=_json_value(settings))
             else:
                 marker=source.with_suffix('.json')
-                data=json.loads(marker.read_text(encoding='utf-8'));data['targetSHA']=_digest(target,stop);marker.write_text(json.dumps(data),encoding='utf-8')
+                data=json.loads(marker.read_text(encoding='utf-8'));data['targetSHA']=_digest(target,stop);data['target']=str(target.resolve());marker.write_text(json.dumps(data),encoding='utf-8')
                 segments=journal.data['steps'].get('video:full-series-segments',{})
                 paths=[Path(p) for p in segments.get('pieces',[])] or [Path(segments['video'])]
                 details={k:v for k,v in segments.items() if k not in ('kind','label','status','error','artifacts')}
@@ -250,6 +250,10 @@ def _run_plan(journal,plan,log,stop,progress):
     if req.deliver_proof and not stop():works._export_proof(req,out,journal,log,stop,progress)
     if failures:
         _save_plan(journal,plan,'；'.join(failures));raise IncompleteDelivery('；'.join(failures))
+    if target and target.is_file() and not stop():
+        try:
+            works.audit_outputs(out,req.title,works.journal_final_rows(journal),log,stop)
+        except Exception as error:log('delivery',f'成片提审检查未完成 — {type(error).__name__}：{error}')
     _save_plan(journal,plan);log('delivery',f'第{n}集独立重跑已完成；其他集和全剧海报、脚本保持原记录')
     return 1,0
 

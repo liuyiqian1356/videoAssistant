@@ -17,6 +17,8 @@ class FullSeriesDeliveryTests(unittest.TestCase):
                 master = root / 'master.mp4'
                 film = root / 'film.mp4'
                 segments = [root / f'segment-{i}.mp4' for i in range(count)]
+                film.write_bytes(b'film')
+                for segment in segments:segment.write_bytes(b'segment')
                 req = works.WorkRequest(root, root / 'output', '新剧名', mode=works.MODE_SMART_DEDUP,
                     generated_synopsis='简介', video_settings=works.VideoSettings(merge_full_series=True,long_video_segment_minutes=10))
                 stack.enter_context(patch.object(works, 'list_videos', return_value=sources))
@@ -28,7 +30,7 @@ class FullSeriesDeliveryTests(unittest.TestCase):
                 assets = stack.enter_context(patch.object(works, '_deliver_video_assets'))
                 delivery = stack.enter_context(patch.object(works, '_run_deliverables'))
                 works.run_work(req, lambda *_: None)
-                expected = segments if count > 1 else [film]
+                expected = [root/f'新剧名 - 第{i}集.mp4' for i in range(1,count+1)]
                 self.assertEqual(delivery.call_args.args[1], expected)
                 self.assertEqual([c.args[1] for c in assets.call_args_list], expected)
                 self.assertEqual([c.args[3] for c in assets.call_args_list], list(range(1, count + 1)))

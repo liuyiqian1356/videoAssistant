@@ -6,6 +6,7 @@ requests and user credentials are never involved. Official supplements are
 kept below because the public feed can lag behind image-model releases.
 """
 import argparse
+import importlib.util
 import datetime
 import hashlib
 import json
@@ -13,6 +14,10 @@ from pathlib import Path
 import pprint
 import urllib.request
 
+_current_path=Path(__file__).resolve().parents[1]/'app/ai_storyboard/model_catalog_data.py'
+_spec=importlib.util.spec_from_file_location('current_model_catalog',_current_path)
+CURRENT=importlib.util.module_from_spec(_spec);_spec.loader.exec_module(CURRENT)
+UNAVAILABLE_MODELS=set(getattr(CURRENT,'UNAVAILABLE_MODELS',()))
 SOURCE_URL = "https://models.dev/api.json"
 SOURCES = {
     "deepseek": "https://api-docs.deepseek.com/quick_start/pricing/",
@@ -53,7 +58,7 @@ def build_catalog(data):
             raise ValueError(f"Public catalog missing provider: {provider}")
         entries = {}
         for identifier, model in models.items():
-            if model.get("status", "active") != "active":
+            if identifier in UNAVAILABLE_MODELS or model.get("status", "active") != "active":
                 continue
             # This application uses general chat/vision and image generation,
             # not embeddings, specialist research, audio or coding endpoints.
@@ -70,7 +75,10 @@ def build_catalog(data):
         for identifier, (inputs, outputs) in OFFICIAL_SUPPLEMENTS[provider].items():
             entries[identifier] = dict(id=identifier, name=identifier,
                                        input_modalities=inputs, output_modalities=outputs)
-        result[provider] = [entries[key] for key in sorted(entries)]
+        result[provider] = [entries[key] for key in sorted(entries) if key not in UNAVAILABLE_MODELS]
+    # Aggregator updates cannot silently replace the officially checked domestic catalogs.
+    result['volcengine']=CURRENT.MODELS['volcengine']
+    result['minimax']=CURRENT.MODELS['minimax']
     return result
 
 
@@ -93,7 +101,8 @@ def main():
                + f"PUBLIC_SOURCE = {SOURCE_URL!r}\n"
                + f"PUBLIC_SOURCE_SHA256 = {hashlib.sha256(raw).hexdigest()!r}\n"
                + "OFFICIAL_SOURCES = " + pprint.pformat(SOURCES, sort_dicts=False) + "\n"
-               + "MODELS = " + pprint.pformat(catalog, width=110, sort_dicts=False) + "\n")
+               + "MODELS = " + pprint.pformat(catalog, width=110, sort_dicts=False) + "\n"
+               + "UNAVAILABLE_MODELS = " + pprint.pformat(sorted(UNAVAILABLE_MODELS)) + "\n")
     temporary = target.with_suffix(".tmp")
     temporary.write_text(content, encoding="utf-8")
     temporary.replace(target)

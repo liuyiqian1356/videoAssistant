@@ -5,6 +5,7 @@ import base64
 import copy
 import io
 import socket
+import http.client
 import json
 import re
 import time
@@ -25,15 +26,32 @@ PROVIDER_BASE_URLS = {
 
 
 class ProviderError(Exception):
-    pass
+    def __init__(self,message,*,retryable=True,status=None):
+        super().__init__(message);self.retryable=retryable;self.status=status
 
 
-def image_data_url(path):
+def read_response(response,limit,deadline):
+    """Bound total response time even when a server keeps trickling bytes."""
+    if not isinstance(response,http.client.HTTPResponse):return response.read(limit+1)
+    chunks=[];received=0
+    while True:
+        remaining=deadline-time.monotonic()
+        if remaining<=0:raise TimeoutError('请求总时长超过上限')
+        sock=getattr(getattr(response.fp,'raw',None),'_sock',None)
+        if sock is not None:sock.settimeout(remaining)
+        chunk=response.read1(min(65536,limit+1-received))
+        if not chunk:break
+        chunks.append(chunk);received+=len(chunk)
+        if received>limit:break
+    return b''.join(chunks)
+
+
+def image_data_url(path, *, max_side=1024, quality=82):
     with Image.open(path) as original:
         image = original.convert("RGB")
-        image.thumbnail((1024, 1024))
+        image.thumbnail((max_side, max_side))
         buffer = io.BytesIO()
-        image.save(buffer, "JPEG", quality=82)
+        image.save(buffer, "JPEG", quality=quality)
     return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
@@ -55,8 +73,9 @@ def list_models(base_url, api_key):
     req = urllib.request.Request(validate_base_url(base_url) + "/models",
                                  headers={"Authorization": f"Bearer {api_key.strip()}"})
     try:
+        deadline=time.monotonic()+20
         with urllib.request.build_opener(_NoRedirect()).open(req, timeout=20) as response:
-            raw = response.read(4 * 1024 * 1024 + 1)
+            raw=read_response(response,4*1024*1024,deadline)
         if len(raw) > 4 * 1024 * 1024:
             raise ValueError()
         data = json.loads(raw.decode("utf-8"))
@@ -78,6 +97,13 @@ def model_choices(models, kind):
     """
     result = set()
     for item in models:
+        status=str(item.get('status','')).lower()
+        if status and status not in {'published','active','available','enabled','ready'}:continue
+        if item.get('enabled') is False or item.get('available') is False:continue
+        supported=item.get('api_supported')
+        if isinstance(supported,dict):
+            routes=('images/generations',) if kind=='image' else ('chat/completions','responses')
+            if not any(supported.get(route) for route in routes):continue
         identifier = item["id"].strip()
         name = (identifier + " " + str(item.get("name", ""))).lower()
         modalities = item.get("modalities")
@@ -88,12 +114,12 @@ def model_choices(models, kind):
             matches = {"text": "text" in outputs, "image": "image" in outputs,
                        "vision": "image" in inputs and "text" in outputs}[kind]
         else:
-            image = any(term in name for term in ("gpt-image", "dall-e", "seedream", "image-generation", "image-01"))
-            other = any(term in name for term in ("embedding", "whisper", "tts", "transcribe", "audio", "realtime", "moderation", "seedance", "sora"))
+            image = any(term in name for term in ("gpt-image", "dall-e", "seedream", "image-generation", "image-01", "h3-image"))
+            other = any(term in name for term in ("embedding", "whisper", "tts", "transcribe", "audio", "realtime", "moderation", "seedance", "sora", "3d", "translation", "router"))
             matches = {"text": not image and not other,
                        "image": image,
                        "vision": not image and not other and any(term in name for term in
-                           ("vision", "-vl", "gpt-4o", "gpt-4.1", "gpt-5", "gpt-6", "seed-1.6", "seed-1-6", "seed-2", "seed-2.1"))}[kind]
+                           ("vision", "-vl", "gpt-4o", "gpt-4.1", "gpt-5", "gpt-6", "seed-1.6", "seed-1-6", "seed-2", "seed-2.1", "deepseek-flash", "deepseek-v4-1", "minimax-m3", "minimax-m4"))}[kind]
         if matches:
             result.add(identifier)
     return sorted(result)
@@ -158,7 +184,7 @@ class ChatClient:
             content.extend({"type": "input_image", "image_url": image_data_url(path)} for path in frames)
             return self.complete(system, [{"role": "user", "content": content}])
         content = [{"type": "text", "text": prompt}]
-        content.extend({"type": "image_url", "image_url": {"url": image_data_url(path)}} for path in frames)
+        content.extend({"type": "image_url", "image_url": {"url": image_data_url(path,max_side=getattr(self,"vision_max_side",1024),quality=getattr(self,"vision_quality",82))}} for path in frames)
         return self.complete(system, content)
 
     def describe_once(self, system, prompt, frames):
@@ -168,6 +194,9 @@ class ChatClient:
         return single.describe(system, prompt, frames)
 
     def _post(self, path, body):
+        body=dict(body)
+        limit=getattr(self,'output_token_limit',None)
+        if limit and path=='/chat/completions':body['max_tokens']=limit
         req = urllib.request.Request(
             self.base_url + path, data=json.dumps(body).encode("utf-8"),
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"},
@@ -176,8 +205,9 @@ class ChatClient:
         opener = urllib.request.build_opener(_NoRedirect())
         for attempt in range(self.attempts):
             try:
+                deadline=time.monotonic()+self.timeout
                 with opener.open(req, timeout=self.timeout) as response:
-                    raw = response.read(32 * 1024 * 1024 + 1)
+                    raw=read_response(response,32*1024*1024,deadline)
                     if len(raw) > 32 * 1024 * 1024:
                         raise ProviderError("模型返回内容超过大小限制")
                     try:
@@ -192,7 +222,7 @@ class ChatClient:
                 hint = ""
                 if exc.code == 404 and "ark." in self.base_url:
                     hint = "；当前 Model ID 不存在或此 Key 无权访问，请在方舟开通该版本，或选择已开通的模型／Endpoint ID。不会转用内置模型"
-                raise ProviderError(f"接口返回错误（{exc.code}）" + (f"：{detail}" if detail else "，请检查模型权限、密钥及额度") + hint) from exc
+                raise ProviderError(f"接口返回错误（{exc.code}）" + (f"：{detail}" if detail else "，请检查模型权限、密钥及额度") + hint, retryable=exc.code==429 or 500<=exc.code<=599,status=exc.code) from exc
             except (TimeoutError, socket.timeout) as exc:
                 raise ProviderError(f"模型 {self.model} 请求 {path} 超时（{self.timeout} 秒），可稍后修复重试") from exc
             except (OSError, ValueError) as exc:
@@ -227,6 +257,7 @@ def make_chat_client(provider, api_key, model, **options):
 
 def validate_image_model(model):
     name = model.lower()
+    if name.startswith("minimax-h3-image"):return
     if (name.startswith("gpt-") and not name.startswith("gpt-image")) or name.startswith(("doubao-seed-", "minimax-", "deepseek")):
         raise ProviderError(f"{model} 是文字或视觉模型，请为海报选择 Seedream、GPT Image 或 image-01 图片模型")
 
@@ -290,9 +321,18 @@ class OpenAIImageClient(VolcengineImageClient):
 
 
 class MiniMaxImageClient(VolcengineImageClient):
-    supports_reference_image = False
+    @property
+    def supports_reference_image(self):return self.model.startswith('MiniMax-H3-Image')
 
-    def generate(self, prompt, size="3:4"):
+    def generate(self, prompt, size="3:4", *, reference_image=None):
+        if self.model.startswith('MiniMax-H3-Image'):
+            body=dict(model=self.model,prompt=prompt,size='1536x2048',response_format='url',n=1)
+            route='/images/generations'
+            if reference_image is not None:
+                route='/images/edits';body.update(size='auto',images=[dict(image_url=image_data_url(reference_image))])
+            return self._image(self.client._post(route,body))
+        if reference_image is not None:raise ProviderError('当前MiniMax旧图片模型不支持参考图，请选择H3-Image',retryable=False)
+
         payload = self.client._post("/image_generation", {
             "model": self.model, "prompt": prompt, "aspect_ratio": "3:4",
             "response_format": "base64", "n": 1,

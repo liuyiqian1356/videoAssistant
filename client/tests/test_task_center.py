@@ -40,7 +40,7 @@ class TaskTests(unittest.TestCase):
             task_center.execute(task,registry=self.registry)
             task_center.execute(task,registry=self.registry,kind='resume')
             self.assertEqual(encode.call_count,1)
-            (out/'测试-第1集.mp4').write_bytes(b'corrupt')
+            (out/'测试 - 第1集.mp4').write_bytes(b'corrupt')
             task_center.execute(task,registry=self.registry,kind='resume')
             self.assertEqual(encode.call_count,2)
         self.assertEqual(self.registry.get(task)['status'],'complete')

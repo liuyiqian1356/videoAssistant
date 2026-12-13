@@ -19,18 +19,18 @@ class EpisodeRerunTests(unittest.TestCase):
         self.req=works.WorkRequest(self.source,self.root/'out','测试',mode=works.MODE_NORMAL,generated_synopsis='简介',deliver_report=False,deliver_storyboard=False,deliver_engineering=False,deliver_clips=False)
         self.journal=Journal(self.out/'.delivery-state.json',self.req)
         for n in (1,2):
-            video=self.source/f'{n}.mp4';video.write_bytes(f'source{n}'.encode());target=self.out/f'测试-第{n}集.mp4';target.write_bytes(f'old{n}'.encode());self.videos.append(video)
+            video=self.source/f'{n}.mp4';video.write_bytes(f'source{n}'.encode());target=self.out/f'测试 - 第{n}集.mp4';target.write_bytes(f'old{n}'.encode());self.videos.append(video)
             self.journal.record(f'video:{n}','video',f'第{n}集视频',number=n,video=video,target=target,outputs=[target])
         self.options=dict(video=True,delivery=False,mode=works.MODE_SMART_DEDUP,settings=dataclasses.asdict(VideoSettings(bitrate_mbps=8,speed=1.04,auto_quality=False)))
 
     def test_only_selected_episode_and_its_parameters_change(self):
-        other=copy.deepcopy(self.journal.data['steps']['video:1']);old=(self.out/'测试-第1集.mp4').read_bytes()
+        other=copy.deepcopy(self.journal.data['steps']['video:1']);old=(self.out/'测试 - 第1集.mp4').read_bytes()
         def process(source,out,mode,settings,stop,**kwargs):
             self.assertEqual(source,self.videos[1].resolve());self.assertEqual(mode,works.MODE_SMART_DEDUP);self.assertEqual(settings.bitrate_mbps,8)
             target=Path(out)/kwargs['filename'];target.write_bytes(b'new-selected');return target
         with patch.object(works,'process_video',side_effect=process) as render,patch('app.ai_storyboard.routing.vision_client',side_effect=AssertionError('no global AI')):
             episode_rerun.start_episode(self.journal,2,self.options,lambda *_:None)
-        self.assertEqual(render.call_count,1);self.assertEqual((self.out/'测试-第1集.mp4').read_bytes(),old)
+        self.assertEqual(render.call_count,1);self.assertEqual((self.out/'测试 - 第1集.mp4').read_bytes(),old)
         self.assertEqual(self.journal.data['steps']['video:1'],other)
         self.assertEqual(self.journal.data['episode_overrides']['2']['settings']['bitrate_mbps'],8)
         self.assertEqual(self.journal.data['steps']['episode-rerun:2']['status'],'complete')
@@ -43,15 +43,15 @@ class EpisodeRerunTests(unittest.TestCase):
         cache=self.out/'.delivery-cache'/'analysis-0002.json';save_analysis(VideoAnalysis(self.videos[1],10,[],[]),cache)
         options=dict(self.options,delivery=True)
         def report(analysis,path,**kwargs):path.write_bytes(b'docx');return path
-        old=(self.out/'测试-第2集.mp4').read_bytes()
+        old=(self.out/'测试 - 第2集.mp4').read_bytes()
         with patch.object(works,'process_video',side_effect=RuntimeError('encoder fixture')),patch.object(works,'export_analysis_docx',side_effect=report) as reports:
             with self.assertRaises(IncompleteDelivery):episode_rerun.start_episode(self.journal,2,options,lambda *_:None)
-        self.assertEqual((self.out/'测试-第2集.mp4').read_bytes(),old);self.assertEqual(reports.call_count,1)
+        self.assertEqual((self.out/'测试 - 第2集.mp4').read_bytes(),old);self.assertEqual(reports.call_count,1)
         self.assertEqual(self.journal.data['steps']['report:2']['status'],'complete')
         def process(source,out,mode,settings,stop,**kwargs):
             self.assertEqual(settings.bitrate_mbps,8);self.assertEqual(settings.speed,1.04)
             target=Path(out)/kwargs['filename'];target.write_bytes(b'repaired');return target
-        with patch.object(works,'process_video',side_effect=process),patch.object(works,'analyze_video',return_value=VideoAnalysis(self.out/'测试-第2集.mp4',10,[],[])),patch.object(works,'export_analysis_docx',side_effect=report) as new_report:
+        with patch.object(works,'process_video',side_effect=process),patch.object(works,'analyze_video',return_value=VideoAnalysis(self.out/'测试 - 第2集.mp4',10,[],[])),patch.object(works,'export_analysis_docx',side_effect=report) as new_report:
             self.assertEqual(repair_pending(self.journal.path,lambda *_:None),0)
             self.assertEqual(new_report.call_count,1)  # video changed; refresh dependent report
         self.assertEqual(Journal(self.journal.path).data['steps']['episode-rerun:2']['status'],'complete')
@@ -61,7 +61,7 @@ class EpisodeRerunTests(unittest.TestCase):
         mother=self.out/'全剧.mp4';mother.write_bytes(b'mother')
         pieces=[]
         for n in range(1,count+1):
-            p=self.out/f'分段{n:03d}.mp4';p.write_bytes(f'original-piece{n}'.encode());pieces.append(p)
+            p=self.out/f'测试 - 第{n}集.mp4';p.write_bytes(f'original-piece{n}'.encode());pieces.append(p)
         self.journal.record('video:1','video','母片',number=1,video=self.videos[0],target=mother,outputs=[mother])
         self.journal.record('video:full-series-segments','video','分段',video=mother,pieces=pieces,outputs=pieces)
         return mother,pieces
@@ -101,7 +101,7 @@ class EpisodeRerunTests(unittest.TestCase):
             self.assertEqual(settings.bitrate_mbps,8);self.assertEqual(mode,works.MODE_SMART_DEDUP)
             target=Path(out)/kwargs['filename'];target.write_bytes(b'encoded');return target
         with patch.object(works,'process_video',side_effect=process):episode_rerun.start_episode(self.journal,2,self.options,lambda *_:None)
-        target=self.out/'测试-第2集.mp4';target.write_bytes(b'corrupt')
+        target=self.out/'测试 - 第2集.mp4';target.write_bytes(b'corrupt')
         resumed=Journal(self.journal.path,resume=True)
         with patch.object(works,'process_video',side_effect=process) as render:
             works._run_video_output(self.req,self.videos,self.out,lambda *_:None,lambda:False,lambda *_:None,journal=resumed)

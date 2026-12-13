@@ -24,9 +24,11 @@ class ShellSmokeTests(unittest.TestCase):
             work = shell._pages['single']
             self.assertTrue(work.board_var.get())
             self.assertTrue(work.engineering_var.get())
-            self.assertTrue(work.editor_capture_var.get())
+            self.assertFalse(work.editor_capture_var.get())
             self.assertTrue(work.poster_var.get())
-            self.assertTrue(work.clips_var.get())
+            self.assertFalse(work.clips_var.get())
+            self.assertFalse(work.report_var.get())
+            self.assertTrue(work.demo_video_var.get())
             work.filter_var.set('some other work')
             shell.shutdown()
             self.assertTrue(work._closed)

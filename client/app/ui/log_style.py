@@ -5,7 +5,7 @@ ERROR_TAG = "log_error"
 ERROR_COLOR = "#c62828"
 SUCCESS_TAG = "log_success"
 SUCCESS_COLOR = "#16834b"
-_ERROR = re.compile(r"失败|不可用|错误|异常|无法|超时|\b(?:error|failed|unavailable|timed out)\b", re.I)
+_ERROR = re.compile(r"失败|不合格|不可用|错误|异常|无法|超时|\b(?:error|failed|unavailable|timed out)\b", re.I)
 _SUCCESS = re.compile(r"已交付|已生成|已完成|已整理|模型调用成功|重试成功|修复完成|切片完成|：完成(?:[，。\s]|$)")
 _ZERO_COUNT = re.compile(r"\s*[:：=]?\s*0(?!\d)")
 

@@ -6,6 +6,7 @@ import html
 import json
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 from urllib.parse import quote
 from concurrent.futures import ThreadPoolExecutor
@@ -40,6 +41,7 @@ def scene_spans(analysis):
 
 
 _BROWSER_FAILURES = {}
+_VISION_LOCK=threading.Lock()
 
 
 def export_episode(root, number, video, analysis, client, log, should_stop, *, title="", previous=None, render=True):
@@ -109,11 +111,36 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
                     if field in old:
                         shot[field] = old[field]
 
+    # Save successful shots immediately so stopping a long episode does not lose them.
+    from ..project_store import write_json
+    checkpoint_lock=threading.RLock()
+    snapshot=dict(layoutVersion=2,episode=number,workTitle=title,sourcePath=video.name,
+        sourceFile=str(video.resolve()),sourceFingerprint=fingerprint,durationMs=round(duration*1000),
+        segmentTitle=shots[0]['analysis']['segment_title'],shots=shots)
+    def checkpoint():
+        with checkpoint_lock:
+            write_json(saved,snapshot)
+            complete=sum(s.get('analysisStatus')=='complete' for s in shots)
+            failed=sum(s.get('analysisStatus')=='failed' for s in shots)
+            log('delivery',f'第{number}集视觉进度：已完成 {complete+failed}/{len(shots)}，成功 {complete}，失败 {failed}；结果已保存')
+    if client is not None:
+        with _VISION_LOCK:
+            state=vars(client).get('_delivery_vision_state')
+            if not isinstance(state,dict):
+                state=dict(lock=threading.Lock(),failures=0,reason='')
+                client._delivery_vision_state=state
     if client is not None and not should_stop():
         def enrich(shot):
             if shot.get("analysisStatus") == "complete":
                 return
             if should_stop():
+                return
+            with state['lock']:
+                reason=state['reason'] if state['failures']>=3 else ''
+            if reason:
+                with checkpoint_lock:
+                    shot.update(analysisStatus='failed',analysisAttempts=0,analysisError='本次视觉服务连续失败，未继续重复请求：'+reason)
+                    checkpoint()
                 return
             try:
                 details = shot["analysis"]
@@ -127,22 +154,32 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
                 frames = [root / path for path in shot["referencePaths"]]
                 route = getattr(client, "route_info", None)
                 if isinstance(route, dict):
-                    shot["analysisRoute"] = dict(route)
+                    with checkpoint_lock:shot["analysisRoute"] = dict(route)
                 result = analyze_shot(client, prompt, frames, log, should_stop,
                                       f'{video.name} 镜头 {shot["index"]}')
                 if result is None:
                     return
-                enriched, shot["analysisAttempts"] = result
-                for key in details.keys() - {"dialogue", "ambient_sound", "music"}:
-                    if isinstance(enriched.get(key), str) and enriched[key].strip():
-                        details[key] = enriched[key].strip()
-                shot["analysisStatus"] = "complete"
+                enriched, attempts = result
+                with checkpoint_lock:
+                    shot['analysisAttempts']=attempts
+                    for key in details.keys() - {"dialogue", "ambient_sound", "music"}:
+                        if isinstance(enriched.get(key), str) and enriched[key].strip():
+                            details[key] = enriched[key].strip()
+                    shot["analysisStatus"] = "complete"
+                    checkpoint()
+                with state['lock']:state['failures']=0
             except Exception as exc:
-                shot["analysisStatus"] = "failed"
-                shot["analysisError"] = str(exc)[:1000]
-                shot["analysisAttempts"] = getattr(exc, "attempts", 1)
+                with checkpoint_lock:
+                    shot["analysisStatus"] = "failed"
+                    shot["analysisError"] = str(exc)[:1000]
+                    shot["analysisAttempts"] = getattr(exc, "attempts", 1)
+                    checkpoint()
+                with state['lock']:
+                    state['failures']+=1;state['reason']=str(exc)[:600]
+                    if state['failures']==3:log('delivery','视觉服务连续3个镜头未完成，暂停本作品后续视觉请求；已保存的分镜和其他交付继续，可稍后修复')
                 log("delivery", f'{video.name} 镜头 {shot["index"]}：视觉分析失败 — {exc}')
 
+        checkpoint()
         concurrency = int(ai_config.settings().get("vision_concurrency", 3))
         with ThreadPoolExecutor(max_workers=max(1, min(concurrency, len(shots)))) as pool:
             list(pool.map(enrich, shots))

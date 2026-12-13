@@ -32,7 +32,7 @@ class CrossDeliveryTests(unittest.TestCase):
             with patch.object(works,'executable',return_value='ffmpeg'),patch.object(works,'process_video',side_effect=process),patch.object(works,'_run_deliverables',return_value=(0,0)) as delivery:
                 self.assertEqual(works.run_work(req,lambda *_:None),(2,1))
             self.assertEqual(delivery.call_args.kwargs['episode_numbers'],[1,3])
-            self.assertEqual([p.name for p in delivery.call_args.args[1]],['作品-第1集.mp4','作品-第3集.mp4'])
+            self.assertEqual([p.name for p in delivery.call_args.args[1]],['作品 - 第1集.mp4','作品 - 第3集.mp4'])
             self.assertTrue(all(p.parent==root/'out/作品' for p in delivery.call_args.args[1]))
 
 @unittest.skipUnless(TEST_FFMPEG and TEST_FFPROBE,'requires FFmpeg')

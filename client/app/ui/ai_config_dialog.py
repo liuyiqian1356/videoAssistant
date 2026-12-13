@@ -41,6 +41,10 @@ class AIConfigDialog(ttk.Frame):
                   ("active", theme.ACCENT_HOVER), ("focus", theme.ACCENT_HOVER)])
         style.map("AIConfigSave.TButton", foreground=[("disabled", theme.MUTED), ("!disabled", "#ffffff")])
         self.data = config.settings(data)
+        self.provider_labels={k:v for k,v in PROVIDERS.items() if k!='openai' or
+            (self.data['providers'][k].get('api_key','').strip() or self.data['providers'][k].get('image_api_key','').strip()) or
+            self.data['providers'][k].get('base_url')!='https://api.openai.com/v1'}
+        self.available_choices={'builtin':'后台内置',**self.provider_labels}
         self.saved = False
         self.events = queue.Queue()
         self.model_widgets = {}
@@ -50,7 +54,7 @@ class AIConfigDialog(ttk.Frame):
         self.model_loaded = {}
         self.status = tk.StringVar(value="个人 Key 优先；对应 Key 留空时使用后台内置模型。")
         self.selections = {
-            kind: tk.StringVar(value=CHOICES.get(self.data.get(f"{kind}_provider"), "后台内置"))
+            kind: tk.StringVar(value=self.available_choices.get(self.data.get(f"{kind}_provider"), "后台内置"))
             for kind in ("text", "image", "vision")
         }
         self.profiles = {}
@@ -91,7 +95,7 @@ class AIConfigDialog(ttk.Frame):
 
         window.bind("<MouseWheel>", scroll, add=True)
         self.pages = {"models": self._models_page(content)}
-        for provider in PROVIDERS:
+        for provider in self.provider_labels:
             self.pages[provider] = self._provider_page(content, provider)
         style = ttk.Style(self)
         style.configure(
@@ -106,7 +110,7 @@ class AIConfigDialog(ttk.Frame):
             foreground=[("disabled", theme.MUTED), ("selected", "#1d4ed8"), ("!disabled", "#475569")],
         )
         self.nav = {}
-        for row, (key, label) in enumerate([("models", "模型选择"), *PROVIDERS.items()]):
+        for row, (key, label) in enumerate([("models", "模型选择"), *self.provider_labels.items()]):
             button = ttk.Button(
                 sidebar, text=label, style="AIConfigNav.TButton",
                 command=lambda key=key: self.show(key),
@@ -138,7 +142,7 @@ class AIConfigDialog(ttk.Frame):
         for row, (kind, label) in enumerate((
             ("text", "文字生成服务"), ("image", "海报生成模型"), ("vision", "分镜视觉模型"),
         ), start=1):
-            options = CHOICES if kind == "text" else {k: v for k, v in CHOICES.items() if k != "deepseek"}
+            options = self.available_choices if kind != "image" else {k:v for k,v in self.available_choices.items() if k!="deepseek"}
             ttk.Label(page, text=label, style="Card.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 18), pady=10)
             ttk.Combobox(page, values=list(options.values()), textvariable=self.selections[kind],
                          state="readonly", width=30).grid(row=row, column=1, sticky="ew", pady=10)
@@ -185,7 +189,7 @@ class AIConfigDialog(ttk.Frame):
         fields = [("文字模型", "model", "text")]
         if provider != "deepseek":
             fields += [("海报模型", "image_model", "image")]
-        if provider in ("volcengine", "openai", "minimax"):
+        if provider in ("volcengine", "openai", "minimax", "deepseek"):
             fields += [("分镜视觉模型", "vision_model", "vision")]
         self.model_widgets[provider] = {}
         self.custom_model_widgets[provider] = {}
@@ -193,7 +197,7 @@ class AIConfigDialog(ttk.Frame):
             ttk.Label(page, text=label, style="Card.TLabel").grid(row=row, column=0, sticky="w", padx=(0, 14), pady=4)
             saved = variables[key].get().strip()
             choices = model_catalog.merge_choices(provider, kind, [], saved, base_url=variables["base_url"].get())
-            if not saved and choices:
+            if (not saved or saved in model_catalog.UNAVAILABLE_MODELS) and choices:
                 variables[key].set(choices[0])
             widget = ttk.Combobox(page, textvariable=variables[key], values=choices, state="readonly", width=30)
             widget.grid(row=row, column=1, sticky="ew", pady=4)
@@ -202,7 +206,7 @@ class AIConfigDialog(ttk.Frame):
         buttons = ttk.Frame(page, style="AIConfig.TFrame")
         buttons.grid(row=row, column=0, columnspan=2, sticky="w", pady=(12, 8))
         for kind, label in (("text", "测试文字"), ("vision", "测试视觉"), ("image", "测试海报")):
-            if (provider == "deepseek" and kind != "text"):
+            if provider == "deepseek" and kind == "image":
                 continue
             ttk.Button(buttons, text=label, style="AIConfig.TButton",
                        command=lambda kind=kind: self.test(provider, kind)).pack(side="left", padx=(0, 8))
@@ -235,7 +239,7 @@ class AIConfigDialog(ttk.Frame):
                 widget = ttk.Combobox(advanced, values=("responses", "chat"), textvariable=variables[key], state="readonly", width=26)
             elif key in ("model", "image_model", "vision_model"):
                 saved = variables[key].get().strip()
-                choices = list(dict.fromkeys(([saved] if saved else []) + model_catalog.all_choices(provider)))
+                choices = model_catalog.bundled_choices(provider, {"model":"text","image_model":"image","vision_model":"vision"}[key])
                 widget = ttk.Combobox(advanced, textvariable=variables[key], values=choices, width=26)
                 kind = {"model": "text", "image_model": "image", "vision_model": "vision"}[key]
                 self.custom_model_widgets[provider][kind] = widget
@@ -254,7 +258,7 @@ class AIConfigDialog(ttk.Frame):
 
     @staticmethod
     def _bundled_status():
-        return f"已加载内置模型列表（{model_catalog.UPDATED_AT}），无需 Key 即可选择。填写 Key 后可刷新账号列表。"
+        return f"国内模型参考列表更新于 {model_catalog.UPDATED_AT}。填写Key后只展示接口当前提供、状态正常且用途匹配的模型；是否有调用额度需测试确认。"
 
     def _model_signature(self, provider):
         variables = self.profiles[provider]
@@ -264,6 +268,10 @@ class AIConfigDialog(ttk.Frame):
         signature = self._model_signature(provider)
         base, key, image_key = signature
         if not key and not image_key:
+            self.model_loaded.pop(provider,None)
+            for kind,widget in self.model_widgets[provider].items():
+                widget.configure(values=model_catalog.bundled_choices(provider,kind))
+                self.custom_model_widgets[provider][kind].configure(values=model_catalog.bundled_choices(provider,kind))
             self.model_status[provider].set(self._bundled_status())
             return
         if automatic and self.model_loaded.get(provider) == signature:
@@ -278,7 +286,7 @@ class AIConfigDialog(ttk.Frame):
             return
         request_id = object()
         self.model_requests[provider] = (request_id, signature)
-        self.model_status[provider].set("正在刷新账号模型列表，内置选项仍可选择…")
+        self.model_status[provider].set("正在读取账号当前模型与状态，已下线和停用的模型将隐藏…")
 
         def worker():
             results, errors = {}, []
@@ -295,7 +303,7 @@ class AIConfigDialog(ttk.Frame):
                         errors.append(str(exc))
                 if catalogs[credential] is not None:
                     catalog = catalogs[credential]
-                    results[kind] = (model_choices(catalog, kind), sorted({item["id"].strip() for item in catalog}))
+                    results[kind] = (model_choices(catalog, kind), sorted({name for capability in ("text","vision","image") for name in model_choices(catalog,capability)}))
             self.events.put(("models", provider, request_id, signature, results, errors))
         threading.Thread(target=worker, daemon=True, name="ai-model-list").start()
 
@@ -310,19 +318,23 @@ class AIConfigDialog(ttk.Frame):
         for kind, (choices, all_models) in results.items():
             widget = self.model_widgets[provider][kind]
             current = widget.get().strip()
-            widget.configure(values=model_catalog.merge_choices(provider, kind, choices, current, base_url=signature[0]))
+            widget.configure(values=model_catalog.merge_choices(provider, kind, choices, current, base_url=signature[0],authoritative=True))
             self.custom_model_widgets[provider][kind].configure(
-                values=list(dict.fromkeys(([current] if current else []) + all_models + model_catalog.all_choices(provider))))
-            if not current and len(choices) == 1:
-                widget.set(choices[0])
+                values=all_models)
+            if current not in choices and not current.startswith('ep-'):
+                preferred=model_catalog.DEFAULTS.get(provider,{}).get(kind)
+                widget.set(preferred if preferred in choices else (choices[0] if choices else ''))
         missing = [dict(text="文字", image="海报", vision="视觉")[kind]
                    for kind, (choices, _all_models) in results.items() if not choices]
         if errors:
-            message = "账号列表刷新失败，已保留内置模型和原有选择。" + errors[0]
+            for kind,widget in self.model_widgets[provider].items():
+                if kind not in results:
+                    widget.configure(values=[]);widget.set('');self.custom_model_widgets[provider][kind].configure(values=[])
+            message = "账号列表刷新失败，无法确认当前可用模型；请检查Key／网络，或在高级设置手动配置Endpoint。" + errors[0]
         elif missing:
-            message = "账号列表未识别到" + "、".join(missing) + "模型，已保留内置选项。调用权限以账号为准。"
+            message = "账号列表未识别到" + "、".join(missing) + "模型，已隐藏该用途的候选项；请确认Key权限或使用自定义Endpoint。"
         else:
-            message = "账号模型列表已更新，并保留内置选项。调用权限可通过测试确认。"
+            message = "已按账号接口更新：隐藏退役／停用模型及不支持当前用途的模型。可点击测试确认调用权限和额度。"
         invalid = [widget.get().strip() for widget in self.model_widgets[provider].values()
                    if widget.get().strip() and not valid_model_identifier(provider, widget.get().strip(), signature[0])]
         if invalid:
@@ -394,6 +406,7 @@ class AIConfigDialog(ttk.Frame):
         except ProviderError as exc:
             self.status.set(str(exc))
             return
+        signature=self._model_signature(provider)
         self.status.set(f"正在测试 {PROVIDERS[provider]}（个人 Key，模型：{profile[{'text':'model','image':'image_model','vision':'vision_model'}[kind]]}）…")
 
         def worker():
@@ -409,15 +422,16 @@ class AIConfigDialog(ttk.Frame):
                 elif kind == "vision":
                     client = single_attempt(routing.vision_client(data))
                     run_model_task(lambda: client.describe("简洁描述图片。", "用一句话描述主要内容", [Path(image)]),
-                                   label="测试视觉", log=report, model_client=client)
+                                   label="测试视觉", log=report, model_client=client,max_retries=0)
                 else:
                     client = single_attempt(routing.chat_client(data))
                     run_model_task(lambda: client.complete("你是接口连通性测试助手。", "请回复连接成功"),
-                                   label="测试文字", log=report, model_client=client)
+                                   label="测试文字", log=report, model_client=client,max_retries=0)
                 model = profile[{"text":"model", "image":"image_model", "vision":"vision_model"}[kind]]
                 self.events.put(f"测试成功（个人 Key · {PROVIDERS[provider]} · {model}）")
             except Exception as exc:
-                self.events.put(str(exc))
+                model=profile[{"text":"model","image":"image_model","vision":"vision_model"}[kind]]
+                self.events.put(('model-unavailable',provider,kind,model,signature,str(exc),getattr(exc,'retryable',True) is False))
         threading.Thread(target=worker, daemon=True, name="ai-config-test").start()
 
     def _poll(self):
@@ -426,6 +440,17 @@ class AIConfigDialog(ttk.Frame):
                 event = self.events.get_nowait()
                 if isinstance(event, tuple) and event[0] == "models":
                     self._apply_models(*event[1:])
+                elif isinstance(event,tuple) and event[0]=='model-unavailable':
+                    _,provider,kind,model,signature,reason,permanent=event
+                    if self._model_signature(provider)!=signature:continue
+                    if permanent:
+                        widget=self.model_widgets[provider][kind]
+                        widget.configure(values=[v for v in widget.cget('values') if v!=model])
+                        custom=self.custom_model_widgets[provider][kind]
+                        custom.configure(values=[v for v in custom.cget('values') if v!=model])
+                        if widget.get()==model:widget.set('')
+                        self.model_status[provider].set('该模型调用被拒绝，已从候选项隐藏；处理权限／额度后可刷新。')
+                    self.status.set(reason)
                 else:
                     self.status.set(event)
         except queue.Empty:

@@ -58,14 +58,18 @@ class Store:
         try:
             with db:yield db
         finally:db.close()
-    def list(self):
+    def list(self,*,include_builtins=False):
+        if include_builtins:
+            return [dict(id=key,name=value['name'],updated=0,builtin=True) for key,value in builtins().items()]+self.list()
         with self.connect() as db:
             return [dict(id=r[0],name=r[1],updated=r[2]) for r in db.execute('SELECT id,name,updated FROM schemes ORDER BY updated DESC,name')]
     def get(self,key):
+        if key in builtins():return builtins()[key]
         with self.connect() as db:row=db.execute('SELECT payload FROM schemes WHERE id=?',(key,)).fetchone()
         if row is None:raise ValueError('方案不存在或已被删除')
         return validate(json.loads(row[0]))
     def save(self,value,*,key=None):
+        if key in BUILTIN_DESCRIPTIONS:raise ValueError('预置方案不能覆盖，请使用保存当前为新方案')
         value=validate(value);key=key or uuid.uuid4().hex
         try:
             with self.connect() as db:
@@ -75,6 +79,7 @@ class Store:
         except sqlite3.IntegrityError:raise ValueError('已有同名方案，请改名或选择更新原方案') from None
         return key
     def delete(self,key):
+        if key in BUILTIN_DESCRIPTIONS:raise ValueError('预置方案不能删除，可保存自己的方案')
         with self.connect() as db:db.execute('DELETE FROM schemes WHERE id=?',(key,))
     def import_file(self,path):
         path=Path(path)
@@ -91,3 +96,24 @@ class Store:
         try:os.replace(temporary,path)
         finally:temporary.unlink(missing_ok=True)
         return path
+
+
+BUILTIN_DESCRIPTIONS={
+ 'builtin:standard':'日常交付：智能去重、海报、AI分镜脚本、工程图及HTML工作台／演示视频。分镜报告、固定时长素材和剪辑器截图关闭。',
+ 'builtin:series':'先整剧合并去重复片尾，再按2分钟分集；末集不足2分钟并入前集。交付内容与标准交付一致。',
+ 'builtin:video-only':'只转码输出剧集视频，不生成海报、分镜、资产或演示。适合先交付成片，减少AI请求等待。剧名和简介仍按原流程生成。',
+ 'builtin:proof':'完整制作资料：在标准交付基础上增加资产库与设定图、结构化证明包。AI图片和分镜分析会增加处理时间。',
+}
+
+
+def builtins():
+    from .dedup.processor import PRESETS,SMART,NORMAL
+    base={key:False for key in DELIVERIES}
+    base.update(deliver_storyboard=True,deliver_poster=True,deliver_engineering=True,deliver_demo_video=True,merge_episodes=1,whisper_model='small')
+    def item(name,mode,settings,options):return validate(dict(schema=SCHEMA,name=name,mode=mode,settings=dataclasses.asdict(settings),options=options))
+    return {
+      'builtin:standard':item('标准交付 · HTML工作台与演示',SMART,PRESETS[SMART],dict(base)),
+      'builtin:series':item('整剧合并 · 2分钟分集',SMART,dataclasses.replace(PRESETS[SMART],merge_full_series=True,long_video_segment_minutes=2,long_video_min_tail_minutes=2),dict(base)),
+      'builtin:video-only':item('轻量转码 · 仅输出成片',NORMAL,VideoSettings(),dict({key:False for key in DELIVERIES},merge_episodes=1,whisper_model='small')),
+      'builtin:proof':item('完整制作资料 · 资产与证明包',SMART,PRESETS[SMART],dict(base,deliver_assets=True,deliver_proof=True)),
+    }

@@ -66,3 +66,18 @@ if(reads!==4||requests!==2||target.webSocketDebuggerUrl!=='ws://fixture')throw E
 '''
         result=subprocess.run([_node_executable(),'-e',script],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=20)
         self.assertEqual(result.returncode,0,result.stderr)
+
+    def test_local_media_server_supports_seek_and_rejects_invalid_ranges(self):
+        import urllib.request, urllib.error
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp);(folder/'中文.mp4').write_bytes(bytes(range(100)))
+            with browser_capture.serve_directory(folder) as base:
+                from urllib.parse import quote
+                url=base+'/'+quote('中文.mp4')
+                for value,expected in [('bytes=20-29',bytes(range(20,30))),('bytes=95-',bytes(range(95,100))),('bytes=-5',bytes(range(95,100)))]:
+                    with self.subTest(value=value), urllib.request.urlopen(urllib.request.Request(url,headers={'Range':value}),timeout=3) as response:
+                        self.assertEqual(response.status,206);self.assertEqual(response.read(),expected);self.assertEqual(response.headers['Accept-Ranges'],'bytes')
+                for value in ('bytes=100-','bytes=8-3','bytes=-0','bytes=0-2,4-6'):
+                    with self.subTest(value=value), self.assertRaises(urllib.error.HTTPError) as error:
+                        urllib.request.urlopen(urllib.request.Request(url,headers={'Range':value}),timeout=3)
+                    self.assertEqual(error.exception.code,416)

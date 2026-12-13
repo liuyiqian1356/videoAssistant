@@ -8,7 +8,7 @@ import time
 import urllib.error
 import urllib.request
 from . import config
-from .providers import ProviderError, make_chat_client, VolcengineImageClient, OpenAIImageClient, MiniMaxImageClient, image_data_url, validate_model_identifier
+from .providers import ProviderError, make_chat_client, VolcengineImageClient, OpenAIImageClient, MiniMaxImageClient, image_data_url, validate_model_identifier,read_response
 from ..license import config as license_config, hwid, store
 
 
@@ -21,14 +21,19 @@ def _relay(path, *, timeout=430, **fields):
         data=json.dumps(body).encode('utf-8'),
         headers={'Content-Type': 'application/json'}, method='POST')
     try:
+        deadline=time.monotonic()+timeout
         with urllib.request.urlopen(req, timeout=timeout) as response:
-            return json.loads(response.read(24 * 1024 * 1024 + 1024).decode('utf-8'))
+            raw=read_response(response,24*1024*1024,deadline)
+            if len(raw)>24*1024*1024:raise ProviderError('内置AI响应超过24MB限制',retryable=False)
+            return json.loads(raw.decode('utf-8'))
     except urllib.error.HTTPError as exc:
         try:
             message = json.loads(exc.read().decode('utf-8')).get('message', '')
         except (ValueError, UnicodeError):
             message = ''
-        raise ProviderError(message or f'内置 AI 服务返回错误（{exc.code}）') from exc
+        raise ProviderError((message or f'内置 AI 服务返回错误（{exc.code}）').replace(token,'[凭据已隐藏]'),retryable=exc.code==429 or 500<=exc.code<=599,status=exc.code) from exc
+    except TimeoutError as exc:
+        raise ProviderError(f'内置AI请求超过{timeout}秒上限，可稍后重试') from exc
     except (OSError, ValueError) as exc:
         raise ProviderError(f'无法连接内置 AI 服务（{license_config.SERVER_URL}），请检查网络或配置个人 API Key') from exc
 
@@ -101,7 +106,7 @@ def _profile(cfg, kind):
     if provider == "builtin":
         return provider, {}
     profile = settings["providers"].get(provider)
-    if profile is None or (kind != "text" and provider == "deepseek"):
+    if profile is None or (kind == "image" and provider == "deepseek"):
         raise ProviderError("所选服务商不支持该用途")
     return provider, profile
 
@@ -125,7 +130,7 @@ def _personal_chat(provider, profile, model, timeout):
         base_url=profile["base_url"].strip(), timeout=int(timeout),
         protocol=profile["protocol"] if provider == "openai" else "chat",
         attempts=int(profile["attempts"]),
-        disable_thinking=bool(profile["disable_thinking"]) and provider == "volcengine",
+        disable_thinking=bool(profile["disable_thinking"]) and provider in ("volcengine","deepseek"),
     )
     return _route(client, "personal", provider, model.strip())
 
@@ -156,8 +161,9 @@ def image_client(cfg=None):
 
 
 class ServerVisionClient:
+    timeout=45
     def describe(self, system, prompt, frames):
-        result = _relay("/api/ai/generate", kind="vision", system=system, prompt=prompt,
+        result = _relay("/api/ai/generate", timeout=self.timeout,kind="vision", system=system, prompt=prompt,
                         images=[image_data_url(path) for path in frames])
         text = result.get("text")
         if not isinstance(text, str) or not text.strip():

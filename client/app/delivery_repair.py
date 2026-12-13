@@ -295,7 +295,7 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
                     if journal.data["steps"][key]["status"] == "failed":
                         raise IncompleteDelivery(journal.data["steps"][key]["error"])
                 elif kind == "report":
-                    title = f"{works._safe_name(req.title)}-第{n}集" if req.mode in works.VIDEO_MODES else video.stem
+                    title = works.episode_stem(req.title,n) if req.mode in works.VIDEO_MODES else video.stem
                     works.export_analysis_docx(analysis, out / f"{title}_分镜分析.docx", title=f"{title} 分镜分析")
             elif kind == "storyboard":
                 works._deliver_ai_storyboard(req, out, log, strict=True, should_stop=should_stop)

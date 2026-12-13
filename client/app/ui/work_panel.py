@@ -40,14 +40,14 @@ class WorkPanel(ttk.Frame):
         self.found_var = tk.StringVar(value="")
         self.status_var = tk.StringVar(value="就绪")
         self.filter_var = tk.StringVar(value=ALL_WORKS)
-        self.report_var = tk.BooleanVar(value=True)
+        self.report_var = tk.BooleanVar(value=False)
         self.cost_var = tk.BooleanVar(value=False)
         self.board_var = tk.BooleanVar(value=True)
-        self.clips_var = tk.BooleanVar(value=True)
+        self.clips_var = tk.BooleanVar(value=False)
         self.poster_var = tk.BooleanVar(value=True)
         self.engineering_var = tk.BooleanVar(value=True)
-        self.editor_capture_var = tk.BooleanVar(value=True)
-        self.demo_video_var = tk.BooleanVar(value=False)
+        self.editor_capture_var = tk.BooleanVar(value=False)
+        self.demo_video_var = tk.BooleanVar(value=True)
         self.assets_var = tk.BooleanVar(value=False)
         self.proof_var = tk.BooleanVar(value=False)
         self.rails_var = tk.BooleanVar(value=False)
@@ -201,7 +201,7 @@ class WorkPanel(ttk.Frame):
             ("交付海报（JPG）", "交付海报", self.poster_var),
             ("分镜工程图（网页＋PNG）", "分镜工程图", self.engineering_var),
             ("剪辑器截图（PNG）", "剪辑器截图", self.editor_capture_var),
-            ("工程演示视频（MP4）", "工程演示视频", self.demo_video_var),
+            ("交互工作台（HTML）＋演示视频（MP4）", "HTML工作台与演示视频", self.demo_video_var),
             ("资产库与独立设定图（AI）", "资产库与设定图", self.assets_var),
             ("结构化制作证明包（ZIP）", "结构化证明包", self.proof_var),
             ("分轨长图（镜头／波形／对白）", "分轨长图", self.rails_var),

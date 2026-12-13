@@ -23,7 +23,10 @@ class SubmissionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);self.fixture(root)
             result=package.inspect_materials(root)
-            self.assertEqual(result['videoCount'],1);self.assertFalse(result['issues'])
+            self.assertEqual(result['videoCount'],1)
+            # Fake MP4 bytes must now fail the actual media preflight.
+            self.assertFalse(result['videoChecks'][0]['passed'])
+            self.assertTrue(any('无法完成成片检查' in issue for issue in result['issues']))
             target=package.build_submission(root);self.assertTrue(verify_proof(target))
             with zipfile.ZipFile(target) as archive:
                 names=archive.namelist()

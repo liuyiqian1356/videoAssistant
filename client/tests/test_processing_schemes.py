@@ -40,3 +40,14 @@ class SchemeTests(unittest.TestCase):
         key=self.store.save(self.value)
         with self.assertRaises(ValueError):self.store.export_file(key,self.store.path)
         self.assertEqual(self.store.get(key)['name'],self.value['name'])
+
+    def test_builtin_recipes_are_visible_without_creating_or_overwriting_user_records(self):
+        rows=self.store.list(include_builtins=True);self.assertEqual(len(rows),4)
+        self.assertEqual(self.store.list(),[])
+        for row in rows:self.assertEqual(schemes.validate(self.store.get(row['id'])),self.store.get(row['id']))
+        series=self.store.get('builtin:series');self.assertTrue(series['settings']['merge_full_series']);self.assertEqual(series['settings']['long_video_segment_minutes'],2)
+        standard=self.store.get('builtin:standard');self.assertTrue(standard['options']['deliver_demo_video']);self.assertFalse(standard['options']['deliver_clips']);self.assertFalse(standard['options']['deliver_report'])
+        with self.assertRaises(ValueError):self.store.delete('builtin:standard')
+        with self.assertRaises(ValueError):self.store.save(standard,key='builtin:standard')
+        standard['name']='我的标准交付';key=self.store.save(standard)
+        self.assertEqual(len(self.store.list(include_builtins=True)),5);self.assertEqual(self.store.get(key)['name'],'我的标准交付')

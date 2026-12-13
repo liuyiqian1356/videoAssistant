@@ -8,7 +8,7 @@ import os
 import pathlib
 
 RUNTIME_DEFAULTS = dict(timeout=120, attempts=3, image_timeout=300,
-                        download_timeout=300, vision_timeout=180)
+                        download_timeout=300, vision_timeout=45)
 
 
 def _path():

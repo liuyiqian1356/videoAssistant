@@ -102,7 +102,7 @@ def build_proof(out,title=None,should_stop=lambda:False,log=lambda *_:None,progr
             if path:item['imagePath']='files/'+path.relative_to(out).as_posix()
             else:item['mediaStatus']='missing_or_omitted'
         portable_assets.append(clean(item))
-    patterns=['简介.txt','集数.txt','AI分镜_*.md','海报.jpg','成本配置_*.png','AI制作证明_*.png','工程演示视频.mp4','*_分镜分析.docx','*_成本配置报告.docx']
+    patterns=['成片提审检查.txt','简介.txt','集数.txt','AI分镜_*.md','海报.jpg','成本配置_*.png','AI制作证明_*.png','工程演示视频.mp4','*_分镜分析.docx','*_成本配置报告.docx']
     for pattern in patterns:
         paths=list(out.glob(pattern))
         if pattern=='成本配置_*.png' and paths:

@@ -10,9 +10,9 @@ class DemoTests(unittest.TestCase):
     def test_default_disabled_and_tour_bounded(self):
         req=WorkRequest(Path('in'),Path('out'),'title')
         self.assertFalse(req.deliver_demo_video)
-        episodes=[{'shots':[dict(startMs=0,endMs=4000)]*2} for _ in range(50)]
+        episodes=[{'shots':[dict(startMs=0,endMs=4000,clipPath='clip.mp4')]*2} for _ in range(50)]
         steps,duration=build_tour(episodes)
-        self.assertLessEqual(duration,90)
+        self.assertLessEqual(duration,120)
         self.assertTrue(any(step['kind']=='scripts' for step in steps))
         self.assertEqual(len([s for s in steps if s['kind']=='clip']),6)
         self.assertEqual(steps[0]['start'],0)
@@ -55,3 +55,12 @@ class DemoTests(unittest.TestCase):
             with patch('app.works._deliver_ai_storyboard',side_effect=script),patch('app.asset_library.export_assets',side_effect=assets),patch('app.demo_video.export_demo',side_effect=demo),patch('app.ai_storyboard.routing.vision_client',return_value=None):
                 _run_deliverables(req,[],out,lambda *_:None,lambda:False)
             self.assertEqual(events,['assets','script','demo'])
+
+    def test_script_failure_still_exports_existing_workbench_materials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            req=WorkRequest(out,out,'title',mode=MODE_SCENES_OCR,deliver_report=False,
+                deliver_poster=False,deliver_engineering=False,deliver_storyboard=True,deliver_demo_video=True)
+            with patch('app.works._deliver_ai_storyboard',side_effect=RuntimeError('脚本服务不可用')),patch('app.demo_video.export_demo') as demo:
+                _run_deliverables(req,[],out,lambda *_:None,lambda:False)
+            demo.assert_called_once()

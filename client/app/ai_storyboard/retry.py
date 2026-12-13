@@ -12,7 +12,7 @@ MAX_RETRIES = 3
 class ModelTaskFailed(ProviderError):
     def __init__(self, reason, attempts):
         self.attempts = attempts
-        super().__init__(f"首次调用后已重试 {attempts - 1} 次仍未完成 — {reason}")
+        super().__init__((f"首次调用后已重试 {attempts - 1} 次仍未完成" if attempts>1 else "本次调用未完成")+f" — {reason}")
 
 class ModelTaskCancelled(ProviderError):
     pass
@@ -36,13 +36,14 @@ def single_attempt(client):
     return client
 
 def run_model_task(action, *, label="模型任务", log=lambda *_: None,
-                   should_stop=lambda: False, wait=None, model_client=None):
+                   should_stop=lambda: False, wait=None, model_client=None, max_retries=None):
     wait = wait or _wait_retry
     model_context = ""
     if isinstance(getattr(model_client, "route_info", None), dict):
         from .routing import route_label
         model_context = f"；调用模型：{route_label(model_client)}"
-    for attempt in range(MAX_RETRIES + 1):
+    retries=MAX_RETRIES if max_retries is None else max_retries
+    for attempt in range(retries + 1):
         if should_stop():
             raise ModelTaskCancelled("模型任务已停止")
         try:
@@ -52,7 +53,7 @@ def run_model_task(action, *, label="模型任务", log=lambda *_: None,
                 while not event.wait(15):
                     elapsed = round(time.monotonic()-clock)
                     timeout = getattr(model_client, 'timeout', None) or getattr(getattr(model_client, 'client', None), 'timeout', None)
-                    budget = f'；单次网络超时 {timeout} 秒' if timeout else ''
+                    budget = f'；本次请求上限 {timeout} 秒' if timeout else ''
                     log('delivery', f'{label}：第 {attempt_number} 次请求仍在等待，已用时 {elapsed} 秒{budget}{model_context}')
             threading.Thread(target=heartbeat, daemon=True).start()
             try:
@@ -73,9 +74,11 @@ def run_model_task(action, *, label="模型任务", log=lambda *_: None,
             if should_stop():
                 raise ModelTaskCancelled("模型任务已停止") from exc
             reason = str(exc).split("；原始内容：", 1)[0][:700] + model_context
-            if attempt == MAX_RETRIES:
-                raise ModelTaskFailed(reason, attempt + 1) from exc
-            log("delivery", f"{label}：本次未完成，将重试 {attempt + 1}/{MAX_RETRIES} — {reason}")
+            if attempt == retries or getattr(exc,'retryable',True) is False:
+                failure=ModelTaskFailed(reason,attempt+1)
+                failure.retryable=getattr(exc,'retryable',True);failure.status=getattr(exc,'status',None)
+                raise failure from exc
+            log("delivery", f"{label}：本次未完成，将重试 {attempt + 1}/{retries} — {reason}")
             if not wait(min(2 ** attempt, 4), should_stop):
                 raise ModelTaskCancelled("模型任务已停止") from exc
 

@@ -78,7 +78,7 @@ async function capture() {
     });
     const evaluate = async expression => {
       const result = await call("Runtime.evaluate", {expression, returnByValue: true});
-      if (result.exceptionDetails) throw new Error(result.exceptionDetails.text + " / " + expression.slice(0, 80));
+      if (result.exceptionDetails) throw new Error((result.exceptionDetails.exception?.description || result.exceptionDetails.text) + " / " + expression.slice(0, 80));
       return result.result.value;
     };
     const waitFor = async (expression, label) => {
@@ -156,6 +156,43 @@ def serve_directory(root):
         def list_directory(self, _path):
             self.send_error(403)
             return None
+
+        def send_head(self):
+            # Chromium needs byte ranges to seek accurately in long MP4s.
+            self._byte_range=None
+            value=self.headers.get('Range')
+            path=Path(self.translate_path(self.path))
+            if not value or not path.is_file():return super().send_head()
+            import re
+            match=re.fullmatch(r'bytes=(\d*)-(\d*)',value.strip())
+            size=path.stat().st_size
+            if match and any(match.groups()):
+                left,right=match.groups()
+                start=int(left) if left else max(0,size-int(right))
+                end=min(size-1,int(right)) if right and left else size-1
+                valid=size>0 and 0<=start<=end and start<size and (left or int(right)>0)
+            else:valid=False
+            if not valid:
+                self.send_response(416);self.send_header('Content-Range',f'bytes */{size}');self.send_header('Content-Length','0');self.end_headers();return None
+            stream=path.open('rb');stream.seek(start)
+            self._byte_range=(start,end)
+            self.send_response(206)
+            self.send_header('Content-Type',self.guess_type(str(path)))
+            self.send_header('Accept-Ranges','bytes')
+            self.send_header('Content-Range',f'bytes {start}-{end}/{size}')
+            self.send_header('Content-Length',str(end-start+1))
+            self.end_headers();return stream
+
+        def copyfile(self,source,outputfile):
+            try:
+                bounds=getattr(self,'_byte_range',None)
+                if bounds is None:return super().copyfile(source,outputfile)
+                remaining=bounds[1]-bounds[0]+1
+                while remaining:
+                    chunk=source.read(min(1024*1024,remaining))
+                    if not chunk:break
+                    outputfile.write(chunk);remaining-=len(chunk)
+            except (BrokenPipeError,ConnectionResetError):pass
 
     class CaptureHTTPServer(ThreadingHTTPServer):
         request_queue_size = 64
@@ -373,7 +410,7 @@ def _runtime_log(path):
     return Path(path).open('w+', encoding='utf-8', errors='replace')
 
 
-def record_page(url, target, duration, should_stop, progress=lambda value: None):
+def record_page(url, target, duration, should_stop, progress=lambda value: None, *, audio_segments=()):
     """Render a source-backed automated tour as an MP4, atomically."""
     import math
     from .dedup.processor import probe, ProcessingCancelled
@@ -441,6 +478,8 @@ def record_page(url, target, duration, should_stop, progress=lambda value: None)
                     expected = math.ceil(duration*12)/12
                     if (info['width'],info['height']) != (1280,720) or abs(info['duration']-expected)>.3:
                         raise RuntimeError(f'演示视频校验失败：预期 {expected:.2f} 秒，实际 {info}')
+                    if audio_segments:
+                        pending = _mix_demo_audio(pending,folder,audio_segments,duration,should_stop,encoder_log)
                     if should_stop():
                         raise ProcessingCancelled()
                     if pending.stat().st_size>10_000_000:
@@ -474,3 +513,35 @@ def record_page(url, target, duration, should_stop, progress=lambda value: None)
     finally:
         _CAPTURE_LOCK.release()
     return target
+
+
+def _mix_demo_audio(video,folder,segments,duration,should_stop,log):
+    """Use the same short clips and tour clock as the rendered frames."""
+    from .dedup.processor import probe, ProcessingCancelled
+    from .media_tools import executable
+    usable=[s for s in segments if probe(s['path']).get('has_audio')]
+    if not usable:return video
+    output=folder/'with-audio.mp4'
+    command=[executable('ffmpeg'),'-v','error','-nostdin','-y','-i',str(video)]
+    filters=[];labels=[]
+    for index,segment in enumerate(usable,1):
+        command+=['-i',str(segment['path'])]
+        filters.append(f"[{index}:a]atrim=duration={segment['seconds']},asetpts=PTS-STARTPTS,aresample=48000,adelay={round(segment['start']*1000)}:all=1[a{index}]")
+        labels.append(f'[a{index}]')
+    filters.append(''.join(labels)+f"amix=inputs={len(labels)}:normalize=0,apad,atrim=duration={duration}[audio]")
+    command+=['-filter_complex',';'.join(filters),'-map','0:v','-map','[audio]','-c:v','copy','-c:a','aac','-b:a','96k','-t',str(duration),'-movflags','+faststart',str(output)]
+    process=external_popen(command,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=log,**hidden_process_options())
+    deadline=time.monotonic()+120
+    try:
+        while process.poll() is None:
+            if should_stop():raise ProcessingCancelled()
+            if time.monotonic()>deadline:raise RuntimeError('工程演示片段音频合成120秒超时')
+            time.sleep(.1)
+        if process.returncode:raise RuntimeError(f'工程演示片段音频合成失败，退出码{process.returncode}')
+        if not probe(output).get('has_audio'):raise RuntimeError('工程演示音轨校验失败')
+        return output
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:process.wait(timeout=3)
+            except subprocess.TimeoutExpired:process.kill();process.wait()
