@@ -97,7 +97,7 @@ class NativeCoreTests(unittest.TestCase):
             self.dead(int(pidfile.read_text()))
 
     def test_managed_run_preserves_contract_timeout_and_missing_program(self):
-        result=core.run([sys.executable,'-c','print("中文")'],capture_output=True,text=True,check=True)
+        result=core.run([sys.executable,'-X','utf8','-c','print("中文")'],capture_output=True,text=True,check=True)
         self.assertEqual(result.stdout.strip(),'中文')
         with self.assertRaises(subprocess.TimeoutExpired):core.run([sys.executable,'-c','import time;time.sleep(60)'],timeout=.1,capture_output=True)
         with self.assertRaises(subprocess.CalledProcessError) as error:core.run(['nonexistent-media-program-9384'],capture_output=True,check=True)
