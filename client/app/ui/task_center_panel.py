@@ -183,6 +183,7 @@ class TaskCenterPanel(ttk.Frame):
         else:subprocess.Popen(['open' if sys.platform=='darwin' else 'xdg-open',str(path.resolve())],**hidden_process_options())
 
     def poll(self):
+        if self._timer:self.after_cancel(self._timer);self._timer=None
         if self._closed:return
         while not self._events.empty():
             error=self._events.get_nowait()

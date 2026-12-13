@@ -94,3 +94,30 @@ class Release120ViewTests(unittest.TestCase):
             self.assertEqual(batch_queue.get(batch,registry=registry)['status'],'complete')
             self.assertEqual(str(panel.batch_btn.cget('state')),'disabled')
         finally:panel.shutdown()
+
+    def test_manual_refresh_cancels_old_deferred_callback_before_rescheduling(self):
+        from app.ui.source_scan_panel import SourceScanPanel
+        def jobs(widget,name):
+            commands={c for c in widget._tclCommands or [] if c.endswith(name)}
+            return {job for job in self.root.tk.call('after','info') if self.root.tk.call('after','info',job)[0] in commands}
+        image=self.folder/'refresh.png';Image.new('RGB',(300,400),'white').save(image)
+        store=templates.Store(self.folder/'refresh-library');key=store.import_file(image,'刷新测试')
+        dialog=TemplateDialog(self.root,lambda _:None,store=store)
+        dialog.library.selection_set(key);dialog.select_template()
+        dialog.schedule_paint();self.assertEqual(len(jobs(dialog,'paint')),1)
+        dialog.paint();self.assertFalse(jobs(dialog,'paint'))
+        dialog.destroy_clean()
+        registry=task_center.Registry(self.folder/'refresh-tasks.db')
+        panel=TaskCenterPanel(self.root,registry=registry)
+        try:
+            for _ in range(3):panel.poll()
+            self.assertEqual(len(jobs(panel,'poll')),1)
+            panel.shutdown();self.assertFalse(jobs(panel,'poll'))
+        finally:panel.destroy()
+        scan=SourceScanPanel(self.root,on_use=lambda *_:None,on_slice=lambda *_:None)
+        try:
+            scan._scanning=True
+            for _ in range(3):scan._poll_scan()
+            self.assertEqual(len(jobs(scan,'_poll_scan')),1)
+            scan.shutdown();self.assertFalse(jobs(scan,'_poll_scan'))
+        finally:scan.destroy()

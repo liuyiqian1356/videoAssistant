@@ -103,6 +103,7 @@ class SourceScanPanel(ttk.Frame):
             self._scan_timer = self.after(100, self._poll_scan)
 
     def _poll_scan(self):
+        if self._scan_timer is not None:self.after_cancel(self._scan_timer)
         self._scan_timer = None
         if self._closed:
             return

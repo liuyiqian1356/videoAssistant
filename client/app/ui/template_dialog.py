@@ -113,6 +113,7 @@ class TemplateDialog(tk.Toplevel):
         if self.repaint:self.after_cancel(self.repaint)
         self.repaint=self.after(60,self.paint)
     def paint(self):
+        if self.repaint:self.after_cancel(self.repaint)
         self.repaint=None
         if not self.path or self.closed:return
         try:
