@@ -15,7 +15,7 @@ class TaskCenterPanel(ttk.Frame):
     def __init__(self, master, on_new=lambda:None, registry=None):
         super().__init__(master, padding=(24, 18))
         self.registry=registry or task_center.default_registry()
-        self._closed=False;self._timer=None;self._worker=None;self._stop=threading.Event();self._events=queue.Queue();self._active=None;self._active_batch=None;self._shown_log=None
+        self._closed=False;self._refresh_timer=None;self._timer=None;self._worker=None;self._stop=threading.Event();self._events=queue.Queue();self._active=None;self._active_batch=None;self._shown_log=None
         self.search=tk.StringVar();self.filter=tk.StringVar(value='全部');self.status=tk.StringVar(value='选择作品查看步骤、交付目录和历史日志。')
         ttk.Label(self,text='项目与任务中心',style='Title.TLabel').pack(anchor='w')
         ttk.Label(self,text='中断后可继续；只复用校验通过的交付。旧作品可导入记录并修复失败项。',foreground=theme.MUTED).pack(anchor='w',pady=(6,14))
@@ -53,9 +53,14 @@ class TaskCenterPanel(ttk.Frame):
         from tkinter.scrolledtext import ScrolledText
         self.log=ScrolledText(self,height=6,wrap='word',font=('TkDefaultFont',10),state='disabled');configure_log(self.log);self.log.pack(fill='both',expand=True)
         self.refresh();self._timer=self.after(1200,self.poll)
+        self.bind('<Destroy>',lambda event:self.shutdown() if event.widget is self else None,add='+')
 
     def selected(self):
         rows=self.table.selection();return rows[0] if rows else None
+
+    def _refresh_later(self):
+        self._refresh_timer=None
+        if not self._closed:self.refresh()
 
     def refresh(self):
         if self._closed:return
@@ -132,7 +137,7 @@ class TaskCenterPanel(ttk.Frame):
             try:task_center.execute(task,should_stop=self._stop.is_set,registry=self.registry,kind=kind,**options)
             except Exception as error:self._events.put(str(error))
             finally:self._events.put(None)
-        self._worker=threading.Thread(target=worker,daemon=True,name='task-center');self._worker.start();self.after(100,self.refresh)
+        self._worker=threading.Thread(target=worker,daemon=True,name='task-center');self._worker.start();self._refresh_timer=self.after(100,self._refresh_later)
 
     def stop(self):
         task=self.selected()
@@ -149,7 +154,7 @@ class TaskCenterPanel(ttk.Frame):
             try:batch_queue.run(batch,registry=self.registry,should_stop=self._stop.is_set)
             except Exception as error:self._events.put(str(error))
             finally:self._events.put(None)
-        self._worker=threading.Thread(target=worker,daemon=True,name='batch-queue');self._worker.start();self.after(100,self.refresh)
+        self._worker=threading.Thread(target=worker,daemon=True,name='batch-queue');self._worker.start();self._refresh_timer=self.after(100,self._refresh_later)
 
     def stop_batch(self):
         task=self.selected()
@@ -186,6 +191,8 @@ class TaskCenterPanel(ttk.Frame):
         self.refresh();self._timer=self.after(1200,self.poll)
 
     def shutdown(self):
+        if self._closed:return
+        if self._refresh_timer:self.after_cancel(self._refresh_timer);self._refresh_timer=None
         self._closed=True;self._stop.set()
         if self._active:self.registry.cancel(self._active)
         if self._active_batch:

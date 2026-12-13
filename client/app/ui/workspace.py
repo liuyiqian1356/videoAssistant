@@ -15,7 +15,8 @@ class ScrollPage(ttk.Frame):
         self.canvas.configure(yscrollcommand=self.ybar.set,xscrollcommand=self.xbar.set)
         self.body=ttk.Frame(self.canvas);self.window=self.canvas.create_window(0,0,window=self.body,anchor='nw')
         self.body.bind('<Configure>',self._layout);self.canvas.bind('<Configure>',self._layout)
-        self._closed=False
+        self._closed=False;self._layout_job=None
+        self.bind('<Destroy>',lambda event:self.shutdown() if event.widget is self else None,add='+')
         self.canvas.bind('<MouseWheel>',self._wheel);self.canvas.bind('<Button-4>',self._wheel);self.canvas.bind('<Button-5>',self._wheel)
 
     def _wheel(self,event):
@@ -32,7 +33,12 @@ class ScrollPage(ttk.Frame):
         self.body.bind('<MouseWheel>',self._wheel,add='+')
         self.body.bind('<Button-4>',self._wheel,add='+')
         self.body.bind('<Button-5>',self._wheel,add='+')
-        walk(self.body);self.after_idle(self._layout)
+        walk(self.body)
+        if self._layout_job:self.after_cancel(self._layout_job)
+        self._layout_job=self.after_idle(self._initial_layout)
+
+    def _initial_layout(self):
+        self._layout_job=None;self._layout()
 
     def _layout(self,event=None):
         if self._closed:return
@@ -45,7 +51,10 @@ class ScrollPage(ttk.Frame):
         if width>cw+2:self.xbar.grid(row=1,column=0,sticky='ew')
         else:self.xbar.grid_remove();self.canvas.xview_moveto(0)
 
-    def shutdown(self):self._closed=True
+    def shutdown(self):
+        self._closed=True
+        if self._layout_job:
+            self.after_cancel(self._layout_job);self._layout_job=None
 
 
 class ToolWorkspace(ttk.Frame):

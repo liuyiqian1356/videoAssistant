@@ -37,6 +37,7 @@ class SubtitleTests(unittest.TestCase):
 
     def test_ass_portrait_style_and_text_are_data(self):
         ass=sub.ass([sub.Cue(0,1,r'{\pos(1,1)}text'+'\nnext')],sub.Style(size=35,color='#12ABEF',position='顶部'),720,1280)
+        self.assertIn('Noto Sans CJK SC',ass)
         self.assertIn('PlayResX: 405',ass);self.assertIn('&H00EFAB12',ass)
         self.assertIn(r'\{\\pos(1,1)\}text\Nnext',ass)
         with self.assertRaises(ValueError):sub.ass([sub.Cue(0,1,'x')],sub.Style(size=999))
@@ -60,8 +61,10 @@ class SubtitleTests(unittest.TestCase):
             try:
                 cap.set(cv2.CAP_PROP_POS_MSEC,0);ok,blank=cap.read();self.assertTrue(ok)
                 cap.set(cv2.CAP_PROP_POS_MSEC,600);ok,caption=cap.read();self.assertTrue(ok)
-                self.assertLess(int(((blank[:,:,1]>160)&(blank[:,:,2]>160)).sum()),10)
-                self.assertGreater(int(((caption[:,:,1]>160)&(caption[:,:,2]>160)).sum()),50)
+                # Both renderers anti-alias glyphs; measure visible ink rather
+                # than a platform-specific count of near-white pixel cores.
+                self.assertLess(int(((blank[:,:,1]>80)&(blank[:,:,2]>80)).sum()),10)
+                self.assertGreater(int(((caption[:,:,1]>80)&(caption[:,:,2]>80)).sum()),50)
             finally:cap.release()
             info=sub.probe(target)
             self.assertTrue(info['has_audio']);self.assertGreaterEqual(info['bit_rate'],4_000_000);self.assertLess(abs(info['duration']-2),.15)

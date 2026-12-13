@@ -100,7 +100,9 @@ def srt(cues):
 def ass(cues, style=Style(), width=1280, height=720):
     validate(cues);style.validate()
     # Fixed canvas makes the same style readable on landscape and portrait media.
-    canvas_w=round(width/height*720);font='Microsoft YaHei' if sys.platform=='win32' else 'PingFang SC' if sys.platform=='darwin' else 'DejaVu Sans'
+    canvas_w=round(width/height*720)
+    bundled=Path(__file__).resolve().parent/'assets/fonts/NotoSansCJKsc-Regular.otf'
+    font='Noto Sans CJK SC' if bundled.is_file() else 'Microsoft YaHei' if sys.platform=='win32' else 'PingFang SC' if sys.platform=='darwin' else 'DejaVu Sans'
     r,g,b=style.color[1:3],style.color[3:5],style.color[5:7];color=f'&H00{b}{g}{r}'
     lines=['[Script Info]','ScriptType: v4.00+',f'PlayResX: {canvas_w}','PlayResY: 720','WrapStyle: 0','ScaledBorderAndShadow: yes','','[V4+ Styles]',
            'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
@@ -157,7 +159,8 @@ def _caption_timeline(folder, cues, style, width, height, duration, stop):
     # Some macOS FFmpeg installations omit libass. Render transparent captions
     # once per cue, then let FFmpeg overlay them at precise timestamps.
     from PIL import Image, ImageDraw, ImageFont
-    fonts = [str(Path(os.environ.get('WINDIR', 'C:/Windows'))/'Fonts/msyh.ttc'),
+    fonts = [str(Path(__file__).resolve().parent/'assets/fonts/NotoSansCJKsc-Regular.otf'),
+             str(Path(os.environ.get('WINDIR', 'C:/Windows'))/'Fonts/msyh.ttc'),
              '/System/Library/Fonts/STHeiti Medium.ttc',
              str(Path(__file__).resolve().parent/'assets/fonts/MaShanZheng-Regular.ttf'),
              '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf']
@@ -210,8 +213,9 @@ def burn(source, target, cues, style=Style(), stop=lambda:False, log=lambda _:No
         if _has_subtitle_filter(ffmpeg):
             import shutil
             fonts=folder/'fonts';fonts.mkdir()
-            bundled=Path(__file__).resolve().parent/'assets/fonts/MaShanZheng-Regular.ttf'
-            if bundled.is_file():shutil.copyfile(bundled,fonts/'fallback.ttf')
+            resources=Path(__file__).resolve().parent/'assets/fonts'
+            for name in ('NotoSansCJKsc-Regular.otf','MaShanZheng-Regular.ttf'):
+                if (resources/name).is_file():shutil.copyfile(resources/name,fonts/name)
             inputs=['-i',str(source)]
             filters=['-map','0:v:0','-map','0:a:0?','-vf','subtitles=filename=captions.ass:fontsdir=fonts,scale=trunc(iw/2)*2:trunc(ih/2)*2']
         else:

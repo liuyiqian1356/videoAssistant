@@ -40,7 +40,7 @@ class WorkspaceLayoutTests(unittest.TestCase):
             for log in (self.work.main_log,self.work.delivery_log):
                 self.assertGreaterEqual(log.winfo_height(),55)
                 self.assertLess(log.winfo_rooty()+log.winfo_height(),self.work.run_btn.winfo_rooty())
-            self.assertEqual(self.work._source_wide,width>=1180)
+            self.assertEqual(self.work._source_wide,self.work.source_tab.canvas.winfo_width()>=790)
             self.assertFalse(self.work.source_tab.xbar.winfo_ismapped())
             self.assertTrue(all(button.winfo_ismapped() for button in self.shell._nav.values()))
 

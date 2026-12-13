@@ -69,6 +69,7 @@ class ProjectPanel(ttk.Frame):
         self.buttons=[self.choose_btn,self.refresh_btn,self.save_btn,self.png_btn,self.identify_btn,self.one_btn,self.all_btn,self.demo_btn,self.import_btn,self.bind_btn,self.proof_btn]
         self.play_timer=self.after(33,self.poll_playback)
         self.timer=self.after(150,self.poll)
+        self.bind('<Destroy>',lambda event:self.shutdown() if event.widget is self else None,add='+')
 
     def choose(self):
         self.maybe_save()

@@ -60,6 +60,7 @@ class TemplateDialog(tk.Toplevel):
         ttk.Button(bottom,text='选用当前模板',style='Accent.TButton',command=self.use).pack(side='right')
         self.status=tk.StringVar(value='导入PDF、Word或图片；图片也可用OCR识别字段建议。');ttk.Label(outer,textvariable=self.status,wraplength=920,foreground=theme.MUTED).grid(row=4,column=0,sticky='ew',pady=(8,0))
         self.reload();self.timer=self.after(100,self.poll);self.grab_set()
+        self.bind('<Destroy>',lambda event:self._cancel_pending() if event.widget is self else None,add='+')
     def reload(self,selected=None):
         self.library.delete(*self.library.get_children())
         for row in self.store.list():self.library.insert('','end',iid=row['id'],text=row['name'],values=('启用' if row['enabled'] else '停用',))
@@ -196,11 +197,13 @@ class TemplateDialog(tk.Toplevel):
     def close(self):
         if self.dirty and not messagebox.askyesno('尚未保存','放弃未保存的校准并关闭？',parent=self):return
         self.destroy_clean()
-    def destroy_clean(self):
+    def _cancel_pending(self):
+        if self.closed:return
         self.closed=True;self.properties.shutdown()
-        if self.timer:self.after_cancel(self.timer)
-        if self.repaint:self.after_cancel(self.repaint)
-        self.destroy()
+        if self.timer:self.after_cancel(self.timer);self.timer=None
+        if self.repaint:self.after_cancel(self.repaint);self.repaint=None
+    def destroy_clean(self):
+        self._cancel_pending();self.destroy()
 
 
 def manage_templates(parent,on_select,current=''):

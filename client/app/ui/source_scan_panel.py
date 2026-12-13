@@ -28,6 +28,7 @@ class SourceScanPanel(ttk.Frame):
         self._scan_generation = 0
         self._scan_results = queue.Queue()
         self._scan_timer = None
+        self.bind('<Destroy>',lambda event:self.shutdown() if event.widget is self else None,add='+')
         self._scanning = False
         self._scanned_root = None
 
