@@ -8,9 +8,10 @@
 
 - When the user asks to package the application, build both macOS and Windows with the same version. Increment `client/app/branding.py` once per new release; retries keep that version.
 - Build Windows x64 through `.github/workflows/windows-x64.yml`, not a local Windows VM.
-- After pushing the release commit, run `client/.venv-mac/bin/python client/tools/sync_windows_artifact.py --latest` from this repository. It finds the workflow for the exact release commit, waits for success, downloads and verifies the artifact, then installs the versioned EXE and latest alias into `client/dist`.
-- Do not ask the user to click the artifact download on every release. Use authenticated GitHub CLI. A project-local installation is supported at `.local-tools/gh/bin/gh`; credentials must stay in the operating-system credential store and must not be committed or printed.
-- If CLI authentication is missing or expired, complete the release tooling first, then request the one-time GitHub authorization. Do not describe automatic download as configured until an authenticated download has succeeded.
+- Release delivery preference (updated by the user): after pushing the release commit, wait for the exact commit's Windows workflow and all verification steps to succeed, then provide the published download URLs. Do not automatically download release assets to this Mac's `client/dist`, and do not run `sync_windows_artifact.py --latest` as a default release step. Use that tool only when the user explicitly asks for a local download.
+- Publish the locally built and verified macOS DMG to the matching GitHub Release as well, so both platforms can be delivered with download URLs. Local macOS build outputs may remain in `dist`; skipping automatic downloads does not skip either platform's build or verification.
+- Verify release metadata (version, commit, asset names, byte sizes and available SHA-256 digests) through the GitHub API and check build-runner verification logs without downloading the assets. Return the actual asset URLs supplied by GitHub rather than guessing filenames.
+- Use the existing authenticated GitHub CLI for release monitoring and publishing. A project-local installation is supported at `.local-tools/gh/bin/gh`; credentials must stay in the operating-system credential store and must not be committed or printed. Ask for authorization only if required access is actually missing.
 - Keep old packages until the corresponding new packages are built and verified. Only then remove old versioned EXE/DMG packages. Preserve unrelated files in `dist`, user config, activation data and previews.
 
 # Backend deployment
@@ -28,7 +29,7 @@
 - Always specify encoding/error handling on subprocess text output. Do not depend on the developer's macOS locale, Windows system locale, or a global UTF-8 environment variable to make packaged builds work.
 - Use `app.browser_capture._runtime_log` for demo runtime logs. Keep `tests/test_demo_log_encoding.py` covering Chinese UTF-8 output under simulated CP936 and partially written characters. Review newly added process/log paths for the same omission before packaging.
 
-- Every Windows release must also produce `client/dist/videoAssistant-<version>-windows-x64.zip`. The automatic sync tool builds it from the verified EXE and includes the matching double-click checker, third-party license files, README and SHA-256. Validate ZIP CRC and the enclosed EXE hash before replacing an existing ZIP. Generating a ZIP/checker must read the release version dynamically; never hard-code a previous version. Treat old versioned ZIPs as release packages when cleaning up after a newer verified release.
+- Every Windows release must produce and publish `videoAssistant-<version>-windows-x64.zip` on the build runner, containing the verified EXE, matching double-click checker, third-party license files, README and SHA-256. Validate ZIP CRC and the enclosed EXE hash on the runner before publishing. Generate ZIP/checker versions dynamically; never hard-code a previous version. Do not download these packages locally unless explicitly requested. Treat existing old versioned ZIPs as release packages when cleaning up after a newer verified release.
 
 # Windows extraction incident and compatibility delivery
 

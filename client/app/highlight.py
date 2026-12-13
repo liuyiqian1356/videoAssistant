@@ -1,5 +1,6 @@
 """Bounded local highlight ranking and user-reviewed, sample-aligned hook exports."""
 from __future__ import annotations
+from .process_utils import managed_popen
 import dataclasses
 import hashlib
 import json
@@ -35,7 +36,7 @@ def fingerprint(path,stop=lambda:False):
 def _blocks(command,size,stop,timeout):
     """The queue keeps pipe memory bounded and cancellation off the blocking reader."""
     with tempfile.TemporaryFile(mode='w+t',encoding='utf-8',errors='replace') as errors:
-        process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=errors,**hidden_process_options())
+        process=managed_popen(command,stdout=subprocess.PIPE,stderr=errors,**hidden_process_options())
         chunks=queue.Queue(maxsize=3);done=threading.Event()
         def reader():
             try:

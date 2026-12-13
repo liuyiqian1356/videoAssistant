@@ -1,5 +1,6 @@
 """Frame-accurate, fixed-duration MP4 slicing with cancellable FFmpeg jobs."""
 from __future__ import annotations
+from .process_utils import managed_popen
 
 import math
 import os
@@ -106,7 +107,7 @@ def slice_video(source: Path, output_root: Path, seconds: float,
                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(staged)]
         def run(command):
             with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as errors:
-                process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors,
+                process = managed_popen(command, stdout=subprocess.DEVNULL, stderr=errors,
                                            **hidden_process_options())
                 try:
                     while process.poll() is None:

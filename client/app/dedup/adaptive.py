@@ -4,6 +4,7 @@ One decode/encode and one AAC encode per video. Segment decisions affect visuals
 not independent audio tempos. A single integer-frame clock governs both tracks.
 """
 from __future__ import annotations
+from ..process_utils import managed_run
 import dataclasses
 import hashlib
 import json
@@ -39,7 +40,7 @@ def digest(path,stop=lambda:False,log=lambda _:None):
 def frame(source,at,stop):
     from .processor import ProcessingCancelled
     if stop():raise ProcessingCancelled()
-    result=subprocess.run([executable('ffmpeg'),'-v','error','-nostdin','-ss',f'{at:.6f}',
+    result=managed_run([executable('ffmpeg'),'-v','error','-nostdin','-ss',f'{at:.6f}',
         '-i',str(source),'-frames:v','1','-vf','scale=320:320:force_original_aspect_ratio=decrease',
         '-vcodec','mjpeg','-threads','1','-f','image2pipe','-'],capture_output=True,timeout=10,**hidden_process_options())
     if stop():raise ProcessingCancelled()
@@ -189,7 +190,7 @@ def filter_file_option(ffmpeg):
     path=Path(ffmpeg);key=(str(path.resolve()),path.stat().st_mtime_ns if path.is_file() else 0)
     if key not in _FILTER_OPTIONS:
         import re
-        result=subprocess.run([str(ffmpeg),'-version'],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=10,**hidden_process_options())
+        result=managed_run([str(ffmpeg),'-version'],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=10,**hidden_process_options())
         match=re.search(r'ffmpeg version (?:n)?(\d+)',result.stdout)
         # Generic option-file loading arrived with FFmpeg 7; old builds use the dedicated switch.
         if match:_FILTER_OPTIONS[key]='-/filter:v' if int(match[1])>=7 else '-filter_script:v'
@@ -198,7 +199,7 @@ def filter_file_option(ffmpeg):
             with tempfile.TemporaryDirectory(prefix='dedup-filter-probe-') as folder:
                 script=Path(folder)/'filter.txt';script.write_text('null',encoding='utf-8')
                 for option in ('-/filter:v','-filter_script:v'):
-                    probe=subprocess.run([str(ffmpeg),'-v','error','-f','lavfi','-i','color=s=16x16:d=0.1','-frames:v','1',option,str(script),'-f','null','-'],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=10,**hidden_process_options())
+                    probe=managed_run([str(ffmpeg),'-v','error','-f','lavfi','-i','color=s=16x16:d=0.1','-frames:v','1',option,str(script),'-f','null','-'],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=10,**hidden_process_options())
                     if not probe.returncode:_FILTER_OPTIONS[key]=option;break
                 else:raise RuntimeError('当前FFmpeg不支持滤镜计划文件：'+probe.stderr[-1200:])
     return _FILTER_OPTIONS[key]

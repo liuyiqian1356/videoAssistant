@@ -1,5 +1,7 @@
 """Merge consecutive source episodes into consistent, numbered episodes."""
 from __future__ import annotations
+from .process_utils import managed_run
+from .process_utils import managed_popen
 
 import json
 from fractions import Fraction
@@ -35,7 +37,7 @@ def _frame_hashes(path: Path, *, tail: bool, seconds: float = OVERLAP_WINDOW_SEC
     command.extend(("-i", str(path), "-t", f"{seconds:.3f}", "-vf",
                     f"fps={OVERLAP_SAMPLE_FPS},scale=64:64:flags=lanczos,format=gray",
                     "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"))
-    result = subprocess.run(command, check=True, capture_output=True, timeout=60,
+    result = managed_run(command, check=True, capture_output=True, timeout=60,
                             **hidden_process_options())
     frame_size = 64 * 64
     frame_count = len(result.stdout) // frame_size
@@ -76,6 +78,14 @@ def detect_repeated_tail(previous: Path, current: Path, *, should_stop: Callable
     intro_hashes = _frame_hashes(current, tail=False, seconds=OVERLAP_WINDOW_SECONDS)
     if should_stop():
         raise ProcessingCancelled()
+    from . import native_core
+    if native_core.executable() is not None:
+        result=native_core.call('overlap',a=[str(h) for h in prior_hashes],b=[str(h) for h in intro_hashes],min=min_frames,max=max_frames)
+        return round(window-result['start']/OVERLAP_SAMPLE_FPS,3) if result is not None else 0.0
+    return _match_tail_reference(prior_hashes,intro_hashes,min_frames,max_frames,window)
+
+
+def _match_tail_reference(prior_hashes, intro_hashes, min_frames, max_frames, window):
     candidates = []
     for start in range(len(prior_hashes)):
         available = min(len(prior_hashes) - start, max_frames)
@@ -158,7 +168,7 @@ def merge_episode_group(sources, target: Path, should_stop: Callable[[], bool] =
             raise ProcessingCancelled()
         with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as errors:
             try:
-                process = subprocess.Popen(command, cwd=folder, stdout=subprocess.DEVNULL,
+                process = managed_popen(command, cwd=folder, stdout=subprocess.DEVNULL,
                                            stderr=errors, **hidden_process_options())
             except OSError as exc:
                 reason = ("Windows 命令或文件路径超过系统长度限制" if getattr(exc, "winerror", None) == 206

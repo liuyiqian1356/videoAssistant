@@ -94,3 +94,11 @@ Upstream: https://github.com/notofonts/noto-cjk
 Unmodified NotoSansCJKsc-Regular.otf, SIL Open Font License, Version 1.1.
 The complete license and pinned upstream revision/SHA-256 are included at
 app/assets/fonts/LICENSE-NotoSansCJK and NotoSansCJK-source.json.
+
+Rust media process supervisor and fingerprint matcher
+----------------------------------------------------
+The application includes a locally compiled videoassistant-media-core companion.
+Its command-group 5.0.1 dependency is MIT/Apache-2.0 licensed and includes a
+local fix to terminate a suspended Windows child if job assignment fails.
+Upstream: https://github.com/watchexec/command-group
+The full dependency license texts and versions are bundled at media-core/licenses.

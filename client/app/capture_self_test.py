@@ -10,6 +10,10 @@ def main(folder):
     root.mkdir(parents=True, exist_ok=True)
     report = {"success": False}
     try:
+        from . import native_core
+        report['nativeCore']=native_core.call('ping')
+        if not report['nativeCore'] or report['nativeCore'].get('engine')!='rust':raise RuntimeError('Rust media core missing in frozen runtime')
+        native_core.call('pairs',items=[{'duration':1,'hashes':['18446744073709551615']},{'duration':1,'hashes':['18446744073709551615']}],distance=0,ratio=0)
         import cv2
         import onnxruntime
         import numpy as np

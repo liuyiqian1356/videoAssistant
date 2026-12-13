@@ -19,7 +19,7 @@ class BackgroundProcessTests(unittest.TestCase):
                 patch.object(subprocess, "SW_HIDE", 0, create=True), \
                 patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
                 patch.object(processor, "executable", return_value="ffprobe.exe"), \
-                patch.object(processor.subprocess, "run", return_value=result) as run:
+                patch.object(processor, "managed_run", return_value=result) as run:
             self.assertEqual(processor.probe(Path("input.mp4"))["duration"], 2)
         options = run.call_args.kwargs
         self.assertEqual(options["creationflags"], 0x08000000)

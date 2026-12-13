@@ -1,3 +1,4 @@
+from ..process_utils import managed_popen
 """Bounded per-frame subtitle repair; preserve unmasked pixels before encoding."""
 from pathlib import Path
 from fractions import Fraction
@@ -150,10 +151,10 @@ def erase_video(source, target, settings, should_stop, log, progress, report_pat
         ffmpeg = executable('ffmpeg')
         log(f'整片字幕擦除：LaMa 本地修复，识别区域 {settings.subtitle_top}～{settings.subtitle_bottom}%，逐帧检查；实际计算后端见上方日志')
         with tempfile.TemporaryFile() as decode_errors, tempfile.TemporaryFile() as encode_errors:
-            decoder = subprocess.Popen([ffmpeg,'-v','error','-nostdin','-i',str(source),'-an',
+            decoder = managed_popen([ffmpeg,'-v','error','-nostdin','-i',str(source),'-an',
                 '-vf',f'fps={rate}','-pix_fmt','bgr24','-f','rawvideo','pipe:1'],
                 stdout=subprocess.PIPE,stderr=decode_errors,**hidden_process_options())
-            encoder = subprocess.Popen([ffmpeg,'-v','error','-nostdin','-y','-f','rawvideo',
+            encoder = managed_popen([ffmpeg,'-v','error','-nostdin','-y','-f','rawvideo',
                 '-pix_fmt','bgr24','-s',f'{width}x{height}','-r',str(rate),'-i','pipe:0',
                 '-i',str(source),'-map','0:v:0','-map','1:a:0?','-c:v','libx264',
                 *quality_args(max(settings.bitrate_mbps,info['bit_rate']/1e6),settings.encoder_preset),

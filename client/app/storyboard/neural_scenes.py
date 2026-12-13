@@ -1,3 +1,4 @@
+from ..process_utils import managed_popen
 """Bounded TransNetV2 inference using the public MIT ONNX export.
 
 Decode at a fixed 25 Hz to preserve timestamps for variable frame rate inputs.
@@ -42,7 +43,7 @@ def detect(video, report=lambda message: None):
                '-i', str(video), '-an', '-vf', 'fps=25,scale=48:27',
                '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1']
     with tempfile.TemporaryFile() as errors:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors,
+        process = managed_popen(command, stdout=subprocess.PIPE, stderr=errors,
                                    **hidden_process_options())
         try:
             def frame():

@@ -16,6 +16,8 @@ BLUE = '#2563eb'
 
 class ActivationView(ttk.Frame):
     def __init__(self, win, *, reason='', on_success=lambda: None):
+        from .gc_policy import install
+        install(win._root())
         self.win = win
         self.on_success = on_success
         self.closed = False

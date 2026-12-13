@@ -1,5 +1,6 @@
 """Find likely duplicate videos without modifying the source files."""
 from __future__ import annotations
+from ..process_utils import managed_run
 
 import argparse
 import hashlib
@@ -17,7 +18,7 @@ from ..process_utils import hidden_process_options
 
 
 def extract_frame(video_path: Path, out_image: Path, at_seconds: float) -> None:
-    subprocess.run(
+    managed_run(
         [executable("ffmpeg"), "-y", "-loglevel", "error", "-ss", str(at_seconds),
          "-i", str(video_path), "-frames:v", "1", str(out_image)],
         check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **hidden_process_options(),
@@ -57,7 +58,7 @@ def file_sha256(path: Path, chunk_size: int = 4 * 1024 * 1024) -> str:
 
 
 def probe_duration(path: Path) -> float:
-    result = subprocess.run(
+    result = managed_run(
         [executable("ffprobe"), "-v", "error", "-show_entries", "format=duration",
          "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
         check=True, capture_output=True, text=True, encoding="utf-8", errors="replace", **hidden_process_options(),
@@ -120,16 +121,18 @@ def scan(folder: Path, *, samples: int = 5, max_distance: float = 8,
             sha256_by_path[path] = file_sha256(Path(path))
         return sha256_by_path[path]
 
-    for i, first in enumerate(items):
-        for second in items[i + 1:]:
-            if abs(first.duration - second.duration) / max(first.duration, second.duration) > max_duration_ratio:
-                continue
-            result = compare(first, second)
-            if result["mean_phash_distance"] <= max_distance:
-                identical_file = sha256_for(first.path) == sha256_for(second.path)
-                result["identical_file"] = identical_file
-                result["classification"] = "文件完全相同" if identical_file else "画面相似"
-                matches.append(result)
+    from .. import native_core
+    candidates=native_core.call('pairs',items=[dict(duration=item.duration,hashes=[str(h) for h in item.hashes]) for item in items],distance=max_distance,ratio=max_duration_ratio)
+    pairs=((row['i'],row['j']) for row in candidates) if candidates is not None else ((i,j) for i in range(len(items)) for j in range(i+1,len(items)))
+    for i,j in pairs:
+        first,second=items[i],items[j]
+        if abs(first.duration-second.duration)/max(first.duration,second.duration)>max_duration_ratio:continue
+        result=compare(first,second)
+        if result['mean_phash_distance']<=max_distance:
+            identical_file=sha256_for(first.path)==sha256_for(second.path)
+            result['identical_file']=identical_file
+            result['classification']='文件完全相同' if identical_file else '画面相似'
+            matches.append(result)
     matches.sort(key=lambda x: (x["mean_phash_distance"], x["first"], x["second"]))
     exact_count = sum(match["identical_file"] for match in matches)
     return {

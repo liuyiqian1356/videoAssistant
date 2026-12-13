@@ -21,3 +21,5 @@ __pycache__/
 /server/bin/
 /server/data/
 /server/deploy/
+/client/native/media-core/target/
+/client/vendor/media-core/

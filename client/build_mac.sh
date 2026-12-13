@@ -12,6 +12,7 @@ LICENSE_SERVER_URL="${LICENSE_SERVER_URL:-https://120.27.187.66}"
 source .venv-mac/bin/activate
 pip install -q -r requirements.txt pyinstaller
 python tools/prepare_node_mac.py
+python tools/prepare_media_core.py
 
 # Both platforms read the version assigned before starting the release.
 APP_VERSION="$(python tools/bump_version.py --current)"
@@ -25,6 +26,10 @@ printf '%s' "$LICENSE_SERVER_URL" > server_url.txt
 trap 'rm -f server_url.txt' EXIT
 pyinstaller --noconfirm --windowed --name "$APP_NAME" \
   --paths . \
+  --add-binary "vendor/media-core/videoassistant-media-core:media-core" \
+  --add-data "vendor/media-core/LICENSE-MIT:media-core" \
+  --add-data "vendor/media-core/LICENSE-APACHE:media-core" \
+  --add-data "vendor/media-core/licenses:media-core/licenses" \
   --collect-data cv2 \
   --collect-all rapidocr \
   --collect-all onnxruntime \

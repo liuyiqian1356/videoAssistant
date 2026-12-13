@@ -5,6 +5,8 @@ families, but do not expose a complete algorithm. These presets are a local
 implementation, not a byte-for-byte reconstruction of that application.
 """
 from __future__ import annotations
+from ..process_utils import managed_run
+from ..process_utils import managed_popen
 
 import dataclasses
 import json
@@ -135,7 +137,7 @@ class ProcessingCancelled(Exception):
 
 
 def probe(path: Path) -> dict:
-    result = subprocess.run(
+    result = managed_run(
         [executable("ffprobe"), "-v", "error", "-show_entries",
          "format=duration:stream=codec_type,width,height,bit_rate,avg_frame_rate,start_time,duration,nb_frames,sample_aspect_ratio", "-of", "json", str(path)],
         capture_output=True, text=True, encoding="utf-8", errors="replace", check=True, timeout=30, **hidden_process_options(),
@@ -305,7 +307,7 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
         progress_offset = last_percent = 0
         progress_path.unlink(missing_ok=True)
         with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as errors:
-            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors,
+            process = managed_popen(command, stdout=subprocess.DEVNULL, stderr=errors,
                                        **hidden_process_options())
             try:
                 while process.poll() is None:

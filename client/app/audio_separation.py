@@ -4,6 +4,7 @@ Weights are user supplied; no target application, activation, or private runtime
 is loaded. Public model contract: TRvlvr/application_data mdx_model_data.
 """
 from __future__ import annotations
+from .process_utils import managed_run
 import hashlib
 import json
 import math
@@ -96,7 +97,7 @@ def _istft(spec):
 
 
 def audio_info(path):
-    result=subprocess.run([executable('ffprobe'),'-v','error','-select_streams','a:0','-show_entries','stream=sample_rate,channels,duration:format=duration','-of','json',str(path)],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=30,**hidden_process_options())
+    result=managed_run([executable('ffprobe'),'-v','error','-select_streams','a:0','-show_entries','stream=sample_rate,channels,duration:format=duration','-of','json',str(path)],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=30,**hidden_process_options())
     if result.returncode:raise ValueError('音频读取失败：'+result.stderr[-2000:])
     data=json.loads(result.stdout);streams=data.get('streams',[])
     if not streams:raise ValueError('所选文件没有音轨，无法分离人声')

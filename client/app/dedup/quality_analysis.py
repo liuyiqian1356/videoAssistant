@@ -4,6 +4,7 @@ These metrics are heuristics, not a blur/noise classifier. Flat frames are
 excluded, and uncertain/failed analysis leaves the user's settings intact.
 """
 from __future__ import annotations
+from ..process_utils import managed_run
 
 import dataclasses
 import subprocess
@@ -25,7 +26,7 @@ def recommend(source, info, settings, should_stop, log):
         if should_stop():
             raise ProcessingCancelled()
         try:
-            result = subprocess.run(
+            result = managed_run(
                 [executable('ffmpeg'), '-v', 'error', '-nostdin', '-ss', str(start + duration * fraction),
                  '-i', str(source), '-frames:v', '1', '-vf', 'scale=512:512:force_original_aspect_ratio=decrease',
                  '-f', 'image2pipe', '-vcodec', 'mjpeg', '-threads', '1', '-'],

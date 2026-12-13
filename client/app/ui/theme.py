@@ -36,6 +36,8 @@ FONT_SECTION = (FONT_FAMILY, 12, "bold")
 
 
 def apply(root):
+    from .gc_policy import install
+    install(root._root())
     root.configure(bg=BG)
     s = ttk.Style(root)
     s.theme_use("clam")

@@ -6,7 +6,7 @@ import threading
 _EXTERNAL_LAUNCH_LOCK = threading.RLock()
 
 
-def external_popen(command, **options):
+def _external_popen_raw(command, **options):
     """Do not pass PyInstaller's Windows DLL search override to Chromium/Node."""
     if sys.platform != "win32" or not getattr(sys, "frozen", False):
         return subprocess.Popen(command, **options)
@@ -38,3 +38,18 @@ def hidden_process_options():
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     startup.wShowWindow = subprocess.SW_HIDE
     return {"creationflags": subprocess.CREATE_NO_WINDOW, "startupinfo": startup}
+
+
+def managed_popen(command, **options):
+    """Run a companion under the Rust process-tree supervisor when available."""
+    from .native_core import popen
+    return popen(command, **options)
+
+
+def external_popen(command, **options):
+    return managed_popen(command, **options)
+
+
+def managed_run(command, **options):
+    from .native_core import run
+    return run(command, **options)

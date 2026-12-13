@@ -30,6 +30,8 @@ def main() -> int:
         return None
 
     required = {
+        "Rust media supervisor": find_entry("videoassistant-media-core.exe", "media-core"),
+        "Rust dependency notices": find_entry("dependencies.json", "licenses"),
         "OpenCV native extension": find_entry("cv2.pyd", "cv2"),
         "server_url.txt": find_entry("server_url.txt"),
         "Poster person segmentation": find_entry("human_segmentation_pphumanseg_2023mar.onnx", "models"),
@@ -66,6 +68,14 @@ def main() -> int:
             print(f"Corrupt bundled archive entry: {name}: {error}", file=sys.stderr)
             return 1
     print(f"Archive decompression verified: {len(entries)} entries, {expanded} bytes")
+
+    import pefile
+    native = pefile.PE(data=reader.extract(required['Rust media supervisor']))
+    imports = {entry.dll.decode('ascii').lower() for entry in getattr(native, 'DIRECTORY_ENTRY_IMPORT', [])}
+    native.close()
+    if any(name.startswith(('vcruntime', 'msvcp')) or name == 'ucrtbase.dll' for name in imports):
+        print('Rust worker requires a dynamic Visual C++ runtime; rebuild with crt-static', file=sys.stderr)
+        return 1
 
     # Haar cascades are optional in headless OpenCV distributions. The
     # required person segmentation model plus built-in HOG provide detection.

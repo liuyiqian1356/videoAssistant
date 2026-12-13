@@ -3,6 +3,7 @@ transcript.py. Requires ffmpeg + ffprobe on PATH -- not a Python package
 dependency, document it as a system requirement.
 """
 from __future__ import annotations
+from ..process_utils import managed_run
 
 import re
 import subprocess
@@ -18,7 +19,7 @@ class FFmpegNotFoundError(Exception):
 
 def run_ffmpeg(args: list[str], *, timeout=None) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(
+        return managed_run(
             [executable("ffmpeg"), "-y", "-loglevel", "info", *args],
             check=True,
             timeout=timeout,
@@ -37,7 +38,7 @@ def run_ffmpeg(args: list[str], *, timeout=None) -> subprocess.CompletedProcess:
 
 def probe_duration_seconds(path: Path) -> float:
     try:
-        out = subprocess.run(
+        out = managed_run(
             [
                 executable("ffprobe"), "-v", "error",
                 "-show_entries", "format=duration",

@@ -16,6 +16,7 @@ set "PATH=%CD%\.venv-win\Scripts;%PATH%"
 python -m pip install --upgrade pip || goto :fail
 python -m pip install -r requirements.txt pyinstaller pywinauto || goto :fail
 python -X utf8 tools\prepare_ort_windows.py || goto :fail
+python -X utf8 tools\prepare_media_core.py || goto :fail
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\prepare_ffmpeg.ps1 || goto :fail
 python -X utf8 tools\prepare_chromium.py || goto :fail
 
@@ -31,6 +32,10 @@ echo Packaging %APP_NAME% %APP_VERSION%
 echo %LICENSE_SERVER_URL%>server_url.txt
 python -m PyInstaller --noconfirm --clean %FREEZER_MODE% --windowed --name "%APP_NAME%" ^
   --paths . ^
+  --add-binary "vendor\media-core\videoassistant-media-core.exe;media-core" ^
+  --add-data "vendor\media-core\LICENSE-MIT;media-core" ^
+  --add-data "vendor\media-core\LICENSE-APACHE;media-core" ^
+  --add-data "vendor\media-core\licenses;media-core/licenses" ^
   --add-binary "vendor\ffmpeg\bin\ffmpeg.exe;ffmpeg" ^
   --add-binary "vendor\ffmpeg\bin\ffprobe.exe;ffmpeg" ^
   --add-data "THIRD_PARTY_NOTICES.txt;licenses" ^

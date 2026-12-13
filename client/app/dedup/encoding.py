@@ -1,3 +1,4 @@
+from ..process_utils import managed_run
 """Probe actual hardware sessions, serialize them, validate, then fall back to x264."""
 from pathlib import Path
 import subprocess
@@ -53,7 +54,7 @@ def select(ffmpeg, size, rate, preset, log):
                 command=[ffmpeg,'-v','error','-nostdin','-f','lavfi','-i',
                     f'color=c=gray:s={size[0]}x{size[1]}:r=30','-frames:v','4',
                     *hardware_args(codec,rate,preset),'-f','null','-']
-                result=subprocess.run(command,capture_output=True,text=True,encoding='utf-8',errors='replace',
+                result=managed_run(command,capture_output=True,text=True,encoding='utf-8',errors='replace',
                                       timeout=10,**hidden_process_options())
                 _CACHE[key]=(result.returncode==0,(result.stderr or '').strip()[-1500:])
             except (OSError,subprocess.SubprocessError) as error:

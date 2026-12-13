@@ -1,5 +1,6 @@
 """Run the bundled FableCut editor as a local-only companion service."""
 from __future__ import annotations
+from .process_utils import managed_popen
 
 import atexit
 import hashlib
@@ -153,7 +154,7 @@ class FableCutService:
         log_path = runtime / "fablecut-server.log"
         self._log_handle = log_path.open("a", encoding="utf-8")
         try:
-            process = subprocess.Popen(
+            process = managed_popen(
                 [node, "server.js"], cwd=runtime, env=env,
                 stdin=subprocess.DEVNULL, stdout=self._log_handle,
                 stderr=subprocess.STDOUT, **hidden_process_options(),

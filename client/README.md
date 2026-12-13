@@ -198,9 +198,11 @@ Windows 默认 GBK 与 Node/Chromium/FFmpeg 的 UTF-8 日志不一致，会使�
 并容忍实时写入时尚未完整的字符。二进制视频流保持原样。更新客户端后，既有失败项目可使用修复按钮
 补做工程演示，无需重复生成已成功的资产。开发约束和复现检查见项目 AGENTS.md。
 
-Windows 产物同步成功后，`tools/sync_windows_artifact.py` 会同时在 dist 生成
-`videoAssistant-版本号-windows-x64.zip`，包含同版本EXE、双击检查工具、SHA-256及许可文件。
-ZIP在发布到dist前检查CRC及内部EXE的SHA-256；请完整解压后运行EXE。
+打包交付默认提供 GitHub Release 下载地址，不再自动下载 Windows 产物到本机 dist。
+Windows 构建机生成并校验 EXE、`videoAssistant-版本号-windows-x64.zip` 和目录兼容 ZIP，
+包含对应的检查工具、SHA-256及许可文件；本地构建的 Mac DMG 也发布到同版本 Release。
+发布前核对构建提交、运行日志和附件元数据。仅在明确要求下载到本机时使用
+`tools/sync_windows_artifact.py`；ZIP 请完整解压后运行。
 
 ## 交付任务等待与截图诊断
 
@@ -427,3 +429,24 @@ R50原生后端仍为 not_integrated。2026-12-13核对原生PE及提取源后�
 - 模板支持多套导入、启用/停用及经过CRC和底稿哈希校验的便携包导出。每次保存校准都会生成不可变的新版本，旧版不删除；排队任务固定使用创建时的版本，不随默认模板切换变化。图片白底覆盖是显式选项，可能擦掉底稿线条；正式渲染会检查字段范围和文本是否放得下，失败不覆盖旧报告。此功能生成静态报审图片，不代表平台审核或第三方认证。
 
 字幕重烧在两种渲染后端统一使用包内 Noto Sans CJK SC Regular，避免 Windows 缺少中文系统字体时回退到海报书法字体。字体源版本、SHA-256 与 OFL 许可证随包提供。
+
+## Rust 媒体执行与指纹匹配核心
+
+媒体子进程通过独立 `videoassistant-media-core` 工作进程管理，保留现有 FFmpeg、Chromium、
+Node.js 及原始二进制管道。Windows 使用作业对象并在挂起状态下加入后恢复运行；Mac/Linux
+使用独立进程组。取消、超时、调用方退出和主子进程结束时回收组内进程；错误继续沿用现有
+步骤日志。主处理、合并、素材切分、字幕擦除/重烧、场景检测、浏览器截图与录制已接入。
+
+相似视频批量候选匹配和慢放重复片尾的哈希序列匹配由 Rust 执行；原有 NumPy/Pillow
+抽帧指纹定义、最终阈值判断、SHA-256 分类及裁剪时间轴不变。64位哈希通过十进制字符串
+传输，避免 JSON 浮点精度丢失。程序不会把 Rust 提速等同于编码或模型推理提速。
+
+源码开发先运行 `.venv-mac/bin/python tools/prepare_media_core.py`；需要 Rust/Cargo。
+源码未构建 Rust 时可沿用 Python 路径，已构建但执行失败不会静默重复任务。
+正式打包强制构建及自检 Rust；最终用户无需安装 Rust。Mac/Windows 构建脚本已加入该步骤。
+各依赖许可证由构建工具按目标平台收集，随程序放在 `media-core/licenses`。
+
+回归期间确认了 CPython/Tk 解释器可能在工作线程被循环垃圾回收的问题（CPython issue 39093）。
+GUI 启用后将循环垃圾回收调度到主线程，每3秒执行；引用计数释放保持正常。
+Windows x64 分支可在 Mac 上做交叉编译检查；实际 Windows 进程树测试应在 Windows 构建机执行，
+交叉编译成功不能替代真实运行验证。

@@ -1,5 +1,6 @@
 """Editable subtitle cues and one-pass burn-in, independent of any cloud model."""
 from __future__ import annotations
+from .process_utils import managed_popen
 import dataclasses
 import json
 import math
@@ -125,7 +126,7 @@ def atomic_text(path, text):
 
 def _run(command, folder, stop, log, duration):
     with tempfile.TemporaryFile(mode='w+t',encoding='utf-8',errors='replace') as errors, (folder/'progress.txt').open('w',encoding='utf-8',errors='replace') as progress:
-        process=subprocess.Popen(command,cwd=folder,stdout=progress,stderr=errors,**hidden_process_options());reported=-1;last=time.monotonic()
+        process=managed_popen(command,cwd=folder,stdout=progress,stderr=errors,**hidden_process_options());reported=-1;last=time.monotonic()
         try:
             while process.poll() is None:
                 if stop():raise ProcessingCancelled()

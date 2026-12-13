@@ -4,6 +4,7 @@ Only the intersection of verified audio silence and transcript-free gaps can be
 cut. This does not infer whether a silent visual action is narratively redundant.
 """
 from __future__ import annotations
+from .process_utils import managed_popen
 import dataclasses
 import hashlib
 import json
@@ -87,7 +88,7 @@ def detect_silences(source,duration,stop,log):
     from .dedup.processor import ProcessingCancelled
     with tempfile.TemporaryFile(mode='w+t',encoding='utf-8',errors='replace') as output:
         command=[executable('ffmpeg'),'-hide_banner','-nostdin','-i',str(source),'-vn','-af','silencedetect=noise=-38dB:d=0.8','-f','null','-']
-        process=subprocess.Popen(command,stdout=subprocess.DEVNULL,stderr=output,**hidden_process_options())
+        process=managed_popen(command,stdout=subprocess.DEVNULL,stderr=output,**hidden_process_options())
         began=last=time.monotonic()
         try:
             while process.poll() is None:
