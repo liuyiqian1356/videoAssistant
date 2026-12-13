@@ -53,6 +53,7 @@ class WorkspaceLayoutTests(unittest.TestCase):
         self.work._running=True
         for i in range(500):
             self.work._queue.put(('log',('test','delivery',f'日志 {i} '+('素材路径 '*30))))
+        self.work._queue.put(('log',('test','delivery','截图失败：素材不存在')))
         self.work._queue.put(('done',(1,0)))
         self.work._drain()
         deadline=time.monotonic()+8
@@ -61,6 +62,10 @@ class WorkspaceLayoutTests(unittest.TestCase):
             self.root.update();time.sleep(.01);turns+=1
         self.assertFalse(self.work._running)
         self.assertTrue(self.work._queue.empty())
+        text=self.work.delivery_log.get('1.0','end')
+        self.assertIn('日志 499',text)
+        self.assertEqual(text.count('截图失败：素材不存在'),1)
+        self.assertTrue(self.work.delivery_log.tag_ranges('log_error'))
         self.assertGreater(turns,0)
         for width,height in ((1400,900),(980,680),(1180,780))*3:
             self.root.geometry(f'{width}x{height}');self.settle()

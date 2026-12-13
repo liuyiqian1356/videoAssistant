@@ -72,6 +72,7 @@ class WorkPanel(ttk.Frame):
         self._repair_paths = []
         self._stop = threading.Event()
         self._closed = False
+        self._drain_job = None
         self._worker = None
 
         self.grid_columnconfigure(0, weight=1)
@@ -638,7 +639,7 @@ class WorkPanel(ttk.Frame):
 
         self._worker = threading.Thread(target=worker, daemon=True)
         self._worker.start()
-        self.after(100, self._drain)
+        self._drain_job = self.after(100, self._drain)
 
     def _find_repairs(self):
         if self._running or not self.out_var.get().strip():
@@ -691,7 +692,7 @@ class WorkPanel(ttk.Frame):
             self._queue.put(("repair_done", None))
         self._worker = threading.Thread(target=worker, daemon=True)
         self._worker.start()
-        self.after(100, self._drain)
+        self._drain_job = self.after(100, self._drain)
 
     def stop(self):
         self._stop.set()
@@ -699,8 +700,10 @@ class WorkPanel(ttk.Frame):
         self.status_var.set("正在停止…")
 
     def _drain(self):
+        self._drain_job = None
         if self._closed:
             return
+        pending={"main":[],"delivery":[]}
         try:
             deadline=time.monotonic()+0.012
             for _ in range(100):
@@ -709,7 +712,8 @@ class WorkPanel(ttk.Frame):
                 if kind == "log":
                     work, channel, msg = payload
                     self._log.append((datetime.datetime.now().strftime("%H:%M:%S"), work, channel, msg))
-                    self._append_if_visible(work, channel, self._log[-1])
+                    if self._visible(work):
+                        pending['main' if channel=='main' else 'delivery'].append(self._log[-1])
                 elif kind == "journal":
                     if payload not in self._repair_paths:
                         self._repair_paths.append(payload)
@@ -749,8 +753,10 @@ class WorkPanel(ttk.Frame):
                         self.status_var.set(self.status_var.get() + f" · 待修复 {remaining} 项")
         except queue.Empty:
             pass
+        for channel,widget in (('main',self.main_log),('delivery',self.delivery_log)):
+            self._write_batch(widget,pending[channel])
         if self._running or not self._queue.empty():
-            self.after(20 if not self._queue.empty() else 100, self._drain)
+            self._drain_job = self.after(20 if not self._queue.empty() else 100, self._drain)
 
     # ---- log rendering ---------------------------------------------------------
 
@@ -762,10 +768,19 @@ class WorkPanel(ttk.Frame):
             self._write(self.main_log if channel == "main" else self.delivery_log, entry)
 
     def _write(self, widget, entry):
-        t, work, _ch, msg = entry
-        prefix = f"[{t}] " + (f"{work}：" if self.filter_var.get() == ALL_WORKS and self.batch else "")
+        self._write_batch(widget,[entry])
+
+    def _write_batch(self,widget,entries):
+        if not entries:return
+        show_work=self.filter_var.get()==ALL_WORKS and self.batch
+        chunks=[]
+        for t,work,_ch,msg in entries:
+            prefix=f'[{t}] '+(f'{work}：' if show_work else '')
+            chunks.extend((prefix+msg+'\n',log_tags(msg)))
+        # One Tcl insert and one scroll per batch avoids rewrapping/redrawing
+        # the entire Windows text widget for every individual log message.
         widget.configure(state="normal")
-        widget.insert("end", prefix + msg + "\n", log_tags(msg))
+        widget.insert("end",*chunks)
         widget.see("end")
         widget.configure(state="disabled")
 
@@ -774,8 +789,9 @@ class WorkPanel(ttk.Frame):
             w.configure(state="normal")
             w.delete("1.0", "end")
             w.configure(state="disabled")
-        for entry in self._log:
-            self._append_if_visible(entry[1], entry[2], entry)
+        visible=[entry for entry in self._log if self._visible(entry[1])]
+        self._write_batch(self.main_log,[entry for entry in visible if entry[2]=='main'])
+        self._write_batch(self.delivery_log,[entry for entry in visible if entry[2]!='main'])
 
     def clear_logs(self):
         self._log.clear()
@@ -784,6 +800,8 @@ class WorkPanel(ttk.Frame):
     def shutdown(self):
         for view in self._settings_views:view.shutdown()
         self._closed = True
+        if self._drain_job is not None:
+            self.after_cancel(self._drain_job);self._drain_job=None
         self._stop.set()
         if self._worker and self._worker.is_alive():
             self._worker.join(timeout=0.2)
