@@ -14,7 +14,7 @@ from .dedup.settings_store import _path
 
 SCHEMA='videoassistant.processing-scheme.v1'
 DELIVERIES=('deliver_report','deliver_cost','deliver_storyboard','deliver_clips','deliver_poster',
-            'deliver_engineering','deliver_editor_capture','deliver_demo_video','deliver_assets',
+            'deliver_engineering','deliver_editor_capture','deliver_workbench','deliver_demo_video','deliver_assets',
             'deliver_proof','deliver_rails','rail_transcript')
 
 
@@ -99,7 +99,7 @@ class Store:
 
 
 BUILTIN_DESCRIPTIONS={
- 'builtin:standard':'日常交付：智能去重、海报、AI分镜脚本、工程图及HTML工作台／演示视频。分镜报告、固定时长素材和剪辑器截图关闭。',
+ 'builtin:standard':'日常交付：智能去重、海报、AI分镜脚本、工程图及HTML工作台。演示视频、分镜报告、固定时长素材和剪辑器截图关闭。',
  'builtin:series':'先整剧合并去重复片尾，再按2分钟分集；末集不足2分钟并入前集。交付内容与标准交付一致。',
  'builtin:video-only':'只转码输出剧集视频，不生成海报、分镜、资产或演示。适合先交付成片，减少AI请求等待。剧名和简介仍按原流程生成。',
  'builtin:proof':'完整制作资料：在标准交付基础上增加资产库与设定图、结构化证明包。AI图片和分镜分析会增加处理时间。',
@@ -109,10 +109,10 @@ BUILTIN_DESCRIPTIONS={
 def builtins():
     from .dedup.processor import PRESETS,SMART,NORMAL
     base={key:False for key in DELIVERIES}
-    base.update(deliver_storyboard=True,deliver_poster=True,deliver_engineering=True,deliver_demo_video=True,merge_episodes=1,whisper_model='small')
+    base.update(deliver_storyboard=True,deliver_poster=True,deliver_engineering=True,deliver_workbench=True,merge_episodes=1,whisper_model='small')
     def item(name,mode,settings,options):return validate(dict(schema=SCHEMA,name=name,mode=mode,settings=dataclasses.asdict(settings),options=options))
     return {
-      'builtin:standard':item('标准交付 · HTML工作台与演示',SMART,PRESETS[SMART],dict(base)),
+      'builtin:standard':item('标准交付 · HTML工作台',SMART,PRESETS[SMART],dict(base)),
       'builtin:series':item('整剧合并 · 2分钟分集',SMART,dataclasses.replace(PRESETS[SMART],merge_full_series=True,long_video_segment_minutes=2,long_video_min_tail_minutes=2),dict(base)),
       'builtin:video-only':item('轻量转码 · 仅输出成片',NORMAL,VideoSettings(),dict({key:False for key in DELIVERIES},merge_episodes=1,whisper_model='small')),
       'builtin:proof':item('完整制作资料 · 资产与证明包',SMART,PRESETS[SMART],dict(base,deliver_assets=True,deliver_proof=True)),

@@ -207,7 +207,7 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
     out = journal.path.parent
     workbench._BROWSER_FAILURES.pop(str((out / "AI分镜工程图").resolve()), None)
     videos = works.list_videos(req.input_dir)
-    priority = {"merge": -1, "video": 0, "analysis": 1, "slices": 2, "editor": 3, "report": 5, "engineering": 6, "index": 7, "asset-catalog": 8, "asset-image": 9, "demo-video": 10, "rail-delivery": 12, "proof-package": 20}
+    priority = {"merge": -1, "video": 0, "analysis": 1, "slices": 2, "editor": 3, "report": 5, "engineering": 6, "index": 7, "asset-catalog": 8, "asset-image": 9, "html-workbench": 10, "demo-video": 11, "rail-delivery": 12, "proof-package": 20}
     snapshot = sorted(journal.failures, key=lambda item: priority.get(item[1]["kind"], 4))
     if not any(step["kind"] == "merge" for _, step in snapshot) and req.merge_episodes > 1:
         videos = works.prepare_episode_groups(videos, out, req.merge_episodes, journal, log, should_stop, progress)
@@ -260,9 +260,10 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
             elif kind == "proof-package":
                 # Finalize once, after every dependency repair below.
                 continue
-            elif kind == "demo-video":
-                from .demo_video import export_demo
-                export_demo(out, req.title, [Path(p) for p in step.get("videos", [])] or videos,
+            elif kind in ("html-workbench", "demo-video"):
+                from .demo_video import export_demo, export_workbench
+                export = export_workbench if kind == 'html-workbench' else export_demo
+                export(out, req.title, [Path(p) for p in step.get("videos", [])] or videos,
                             should_stop, log, progress)
             elif kind == "poster":
                 package_assets.export_poster(req.input_dir, out, req.title, req.generated_synopsis or package_assets.read_text(out,"简介.txt"),

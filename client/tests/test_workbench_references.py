@@ -9,6 +9,30 @@ from app.demo_video import stage_assets
 from app.project_preview import ShotPlayer,source_path
 
 class ReferenceTests(unittest.TestCase):
+    def test_engineering_http_page_can_load_sibling_assets(self):
+        import re
+        from urllib.request import urlopen
+        from urllib.parse import urljoin
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp);root,video,analysis,episode,frame=fixtures.ProjectTests().prepare(out)
+            source=out/'参考.png';Image.new('RGB',(80,80),'blue').save(source)
+            asset=asset_library.import_asset(out,source,'character','人物')
+            project_store.save_asset_bindings(out,1,1,[asset['id']])
+            loaded=[]
+            def capture(url,png,*args,**kwargs):
+                html=urlopen(url).read().decode('utf-8')
+                for src in re.findall(r'<img[^>]+src="([^"]+)"',html):
+                    with urlopen(urljoin(url,src)) as response:
+                        self.assertEqual(response.status,200)
+                        self.assertTrue(response.read())
+                    loaded.append(src)
+                Image.new('RGB',(80,80),'white').save(png)
+                return True
+            with patch('app.storyboard.workbench.extract_frame',side_effect=frame),patch('app.storyboard.workbench.capture_png',side_effect=capture):
+                result=fixtures.export_episode(root,1,video,analysis,None,lambda *_:None,lambda:False)
+            self.assertTrue(any('AI' in src and '%E8' in src for src in loaded),loaded)
+            self.assertEqual(result['renderBackend'],'browser')
+
     def test_local_import_binding_reanalysis_and_prompt_preservation(self):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp);root,video,analysis,episode,frame=fixtures.ProjectTests().prepare(out)

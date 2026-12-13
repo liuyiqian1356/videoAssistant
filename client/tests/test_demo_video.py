@@ -26,6 +26,34 @@ class DemoTests(unittest.TestCase):
                 _run_deliverables(req,[],Path(tmp),lambda *_:None,lambda:False)
             demo.assert_not_called()
 
+    def test_html_and_video_have_independent_failures_and_repairs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp);page=out/'制作工作台.html';page.write_text('HTML',encoding='utf-8')
+            req=WorkRequest(out,out,'title',mode=MODE_SCENES_OCR,deliver_report=False,
+                deliver_poster=False,deliver_engineering=False,deliver_storyboard=False,
+                deliver_workbench=True,deliver_demo_video=True)
+            journal=Journal(out/'.delivery-state.json',req)
+            with patch('app.demo_video.export_workbench',return_value=page),patch('app.demo_video.export_demo',side_effect=RuntimeError('录制失败')):
+                _run_deliverables(req,[],out,lambda *_:None,lambda:False,journal=journal)
+            self.assertEqual(journal.data['steps']['html-workbench']['status'],'complete')
+            self.assertEqual([key for key,_ in journal.failures],['demo-video'])
+            with patch('app.demo_video.export_workbench',side_effect=AssertionError('不要重做HTML')),patch('app.demo_video.export_demo'):
+                self.assertEqual(repair_pending(journal.path,lambda *_:None),0)
+            journal=Journal(journal.path)
+            journal.record('html-workbench','html-workbench','HTML工作台',error='页面写入失败')
+            with patch('app.demo_video.export_demo',side_effect=AssertionError('不要重录视频')),patch('app.demo_video.export_workbench',return_value=page) as html:
+                self.assertEqual(repair_pending(journal.path,lambda *_:None),0)
+                html.assert_called_once()
+
+    def test_html_only_never_starts_video_delivery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)
+            req=WorkRequest(out,out,'title',mode=MODE_SCENES_OCR,deliver_report=False,
+                deliver_poster=False,deliver_engineering=False,deliver_storyboard=False,deliver_workbench=True)
+            with patch('app.demo_video.export_workbench') as html,patch('app.demo_video.export_demo') as video:
+                _run_deliverables(req,[],out,lambda *_:None,lambda:False)
+                html.assert_called_once();video.assert_not_called()
+
     def test_failure_only_retries_demo_and_clears_journal(self):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)

@@ -237,8 +237,10 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
             return false;
           });
         })()"""
-        with serve_directory(root) as base:
-            rendered = capture_png(base + "/" + quote(page.relative_to(root).as_posix()), png,
+        # Assets live beside the engineering directory, not inside it. Keep the
+        # same relative layout over HTTP as on disk (including Chinese names).
+        with serve_directory(output_root) as base:
+            rendered = capture_png(base + "/" + quote(page.relative_to(output_root).as_posix()), png,
                                    should_stop, ready=ready, full_page=True)
         episode["renderBackend"] = "browser"
     except Exception as exc:

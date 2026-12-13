@@ -9,7 +9,7 @@ from .storyboard.ffmpeg_tools import cut_clip
 from .dedup.processor import ProcessingCancelled, probe
 
 
-def build_tour(episodes):
+def build_tour(episodes, *, source_playback=False):
     # A complete walkthrough of every module, with bounded representative playback.
     usable = [i for i,e in enumerate(episodes) if e.get('shots') and not e.get('error')]
     selected = list(dict.fromkeys([usable[0], usable[len(usable)//2], usable[-1]])) if usable else []
@@ -19,7 +19,7 @@ def build_tour(episodes):
         steps.extend([dict(kind='info',episode=i,seconds=4),dict(kind='flow',episode=i,seconds=5)])
         for j,shot in enumerate(episodes[i]['shots'][:2]):
             steps.append(dict(kind='prompt',episode=i,shot=j,seconds=4))
-            if shot.get('clipPath'):
+            if shot.get('clipPath') or (source_playback and episodes[i].get('sourcePath')):
                 steps.append(dict(kind='clip',episode=i,shot=j,seconds=min(4,(shot['endMs']-shot['startMs'])/1000)))
     steps.append(dict(kind='finish', seconds=3))
     start = 0
@@ -29,12 +29,16 @@ def build_tour(episodes):
     return steps, start
 
 
-def export_demo(out, title, videos, should_stop, log, progress):
+def export_workbench(out, title, videos, should_stop, log, progress):
+    return export_demo(out,title,videos,should_stop,log,progress,record_video=False)
+
+
+def export_demo(out, title, videos, should_stop, log, progress, *, record_video=True):
     from .ai_storyboard.routing import vision_client
     from .browser_capture import serve_directory, record_page, capture_png
     out = Path(out)
     if not videos:
-        raise RuntimeError('工程演示视频缺少可用剧集')
+        raise RuntimeError('工作台缺少可用剧集')
     root = out / '.delivery-cache' / 'demo-project'
     root.mkdir(parents=True,exist_ok=True)
     client = None
@@ -50,7 +54,7 @@ def export_demo(out, title, videos, should_stop, log, progress):
         video = Path(video)
         progress(f'工程演示 · 准备第{number}集',None)
         try:
-            episode = prepare_episode(out,root,number,video,client,log,should_stop, title=title, clips=number in {1,(len(videos)//2)+1,len(videos)})
+            episode = prepare_episode(out,root,number,video,client,log,should_stop, title=title, clips=record_video and number in {1,(len(videos)//2)+1,len(videos)})
             episodes.append(episode)
         except ProcessingCancelled:
             raise
@@ -60,7 +64,7 @@ def export_demo(out, title, videos, should_stop, log, progress):
     missing=[f'第{e["episode"]}集分镜{s["index"]}' for e in episodes for s in e['shots'][:2] if not s.get('analysis',{}).get('prompt','').strip()]
     if missing:
         log('delivery','工作台部分镜头缺少AI提示词，页面按实际状态标注，不伪造生成记录：'+'、'.join(missing))
-    steps, duration = build_tour(episodes)
+    steps, duration = build_tour(episodes,source_playback=not record_video)
     data = dict(title=title, episodes=episodes, steps=steps, duration=duration,
                 episodeList=[dict(number=i,name=Path(p).name) for i,p in enumerate(videos,1)])
     data['assets'] = stage_assets(out, root, episodes)
@@ -68,6 +72,8 @@ def export_demo(out, title, videos, should_stop, log, progress):
                            for p in sorted(out.glob('AI分镜_*.md')) if p.is_file()]
     data['clipOrigin'] = '原视频片段；提示词和分析由AI生成'
     page = publish_workbench(out,root,data,videos,should_stop,log)
+    if not record_video:
+        return page
     if not any(e.get("shots") for e in episodes):
         raise RuntimeError("没有可用分镜，无法录制制作演示；HTML已保留，各集失败原因见页面和日志")
     target = out/'工程演示视频.mp4'
@@ -260,7 +266,7 @@ def publish_workbench(out, root, data, videos, should_stop, log):
     staged.replace(page)
     write_json(resources/'project.json',public)
     (out/'工作台使用说明.txt').write_text('打开“制作工作台.html”即可离线浏览。请保留同目录的“工作台素材”和各集视频，转发时一起发送整个作品目录。\n页面含资产库、剧本列表、逐集分镜提示词、流程图、成片预览和本集信息。\n点击“一键录屏”后，在浏览器授权框选择当前标签页／窗口。支持的浏览器可勾选标签页音频。录制会自动导览并下载 WebM。\n程序自动交付的“工程演示视频.mp4”无需手动录屏；它展示各模块和首／中／末集代表分镜，并非把整部剧播放一遍。\n原片／处理成片预览与AI分析、资产生成的来源分别标注，不代表原视频由本程序AI生成。\n',encoding='utf-8')
-    log('delivery',f'交互工作台已交付：{page.name}（{len(public["episodes"])} 集）；即使录制失败，HTML仍可打开')
+    log('delivery',f'HTML工作台已交付：{page.name}（{len(public["episodes"])} 集）')
     return page
 
 

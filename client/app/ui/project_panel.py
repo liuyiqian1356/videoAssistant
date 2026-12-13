@@ -61,12 +61,13 @@ class ProjectPanel(ttk.Frame):
         self.asset_preview=ttk.Label(library,anchor='center');self.asset_preview.pack(fill='x')
         self.asset_text=tk.Text(library,height=4,wrap='word',state='disabled');self.asset_text.pack(fill='x')
         foot=ttk.Frame(self);foot.pack(fill='x')
-        self.demo_btn=ttk.Button(foot,text='更新HTML工作台与演示视频',command=lambda:self.start(self.demo));self.demo_btn.pack(side='left')
+        self.html_btn=ttk.Button(foot,text='更新HTML工作台',command=lambda:self.start(lambda:self.demo(record_video=False)));self.html_btn.pack(side='left')
+        self.demo_btn=ttk.Button(foot,text='生成演示视频',command=lambda:self.start(self.demo));self.demo_btn.pack(side='left',padx=8)
         self.proof_btn=ttk.Button(foot,text='导出结构化证明包',command=lambda:self.start(self.proof));self.proof_btn.pack(side='left',padx=8)
         ttk.Button(foot,text='停止',command=self.stop_event.set).pack(side='left',padx=10)
         ttk.Label(self,textvariable=self.status).pack(fill='x',pady=5)
         self.log=tk.Text(self,height=4,wrap='word',state='disabled');self.log.pack(fill='x');configure_log(self.log)
-        self.buttons=[self.choose_btn,self.refresh_btn,self.save_btn,self.png_btn,self.identify_btn,self.one_btn,self.all_btn,self.demo_btn,self.import_btn,self.bind_btn,self.proof_btn]
+        self.buttons=[self.choose_btn,self.refresh_btn,self.save_btn,self.png_btn,self.identify_btn,self.one_btn,self.all_btn,self.html_btn,self.demo_btn,self.import_btn,self.bind_btn,self.proof_btn]
         self.play_timer=self.after(33,self.poll_playback)
         self.timer=self.after(150,self.poll)
         self.bind('<Destroy>',lambda event:self.shutdown() if event.widget is self else None,add='+')
@@ -286,13 +287,15 @@ class ProjectPanel(ttk.Frame):
             self.output_dir,self.output_dir.name,self.stop_event.is_set,self.emit,
             lambda text,value:self.events.put(('status',text))))
 
-    def demo(self):
-        from ..demo_video import export_demo
+    def demo(self,*,record_video=True):
+        from ..demo_video import export_demo,export_workbench
         from ..delivery_repair import load_analysis
         out=self.output_dir
         videos=[load_analysis(p).video_path for p in sorted((out/'.delivery-cache').glob('analysis-*.json'))]
         videos=[p for p in videos if p.is_file()]
-        return self.logged_call('demo-video','demo-video','工程演示视频',lambda:export_demo(out,out.name,videos,self.stop_event.is_set,self.emit,
+        key='demo-video' if record_video else 'html-workbench'
+        export=export_demo if record_video else export_workbench
+        return self.logged_call(key,key,'工程演示视频' if record_video else 'HTML工作台',lambda:export(out,out.name,videos,self.stop_event.is_set,self.emit,
             lambda stage,value:self.events.put(('status',f'{stage} {value if value is not None else ""}'))),videos=videos)
 
     def emit(self,*args):self.events.put(('log',str(args[-1])))

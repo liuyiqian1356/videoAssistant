@@ -22,7 +22,7 @@ from .poster_panel import PosterPanel
 from .highlight_panel import HighlightPanel
 from .report_proof_panel import ReportProofPanel
 from .work_panel import WorkPanel
-from .workspace import ScrollPage, ToolWorkspace
+from .workspace import ScrollPage, ToolWorkspace, bind_resize
 from .task_center_panel import TaskCenterPanel
 from .subtitle_panel import SubtitlePanel
 from .rail_panel import RailPanel
@@ -212,15 +212,22 @@ class Shell(ttk.Frame):
         nav_canvas.configure(yscrollcommand=nav_scroll.set)
         nav=tk.Frame(nav_canvas,bg=theme.SIDEBAR)
         window_id=nav_canvas.create_window((0,0),window=nav,anchor='nw')
+        nav_geometry=None
+        nav_scroll_visible=False
         def nav_layout(event=None):
-            nav_canvas.itemconfigure(window_id,width=nav_canvas.winfo_width())
-            nav_canvas.configure(scrollregion=nav_canvas.bbox('all'))
-            if nav.winfo_reqheight()>nav_canvas.winfo_height()+2:
-                nav_scroll.pack(side='right',fill='y',before=nav_canvas)
-            else:
-                nav_scroll.pack_forget();nav_canvas.yview_moveto(0)
-        nav.bind('<Configure>',nav_layout)
-        nav_canvas.bind('<Configure>',nav_layout)
+            nonlocal nav_geometry,nav_scroll_visible
+            geometry=(nav_canvas.winfo_width(),nav.winfo_reqheight())
+            if geometry!=nav_geometry:
+                nav_geometry=geometry
+                nav_canvas.itemconfigure(window_id,width=geometry[0])
+                nav_canvas.configure(scrollregion=(0,0,*geometry))
+            visible=geometry[1]>nav_canvas.winfo_height()+2
+            if visible!=nav_scroll_visible:
+                nav_scroll_visible=visible
+                if visible:nav_scroll.pack(side='right',fill='y',before=nav_canvas)
+                else:nav_scroll.pack_forget();nav_canvas.yview_moveto(0)
+        bind_resize(nav,nav_layout)
+        bind_resize(nav_canvas,nav_layout)
         def wheel(event):
             delta=1 if getattr(event,'num',None)==5 else -1 if getattr(event,'num',None)==4 else -1 if event.delta>0 else 1
             nav_canvas.yview_scroll(delta,'units')

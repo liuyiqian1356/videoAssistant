@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest.mock import patch
 from contextlib import nullcontext
 from urllib.parse import unquote
-from app.demo_video import publish_workbench,build_tour,export_demo,prepare_episode
+from app.demo_video import publish_workbench,build_tour,export_demo,export_workbench,prepare_episode
 from app.dedup.processor import ProcessingCancelled
 
 class DeliveryWorkbenchTests(unittest.TestCase):
@@ -39,6 +39,22 @@ class DeliveryWorkbenchTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError,'录制失败'):export_demo(out,'测试',videos,lambda:False,lambda *_:None,lambda *_:None)
             public=json.loads((out/'工作台素材/project.json').read_text(encoding='utf-8'))
             self.assertEqual(len(public['episodes']),4);self.assertIn('该集解码失败',public['episodes'][1]['error']);self.assertTrue(public['episodes'][3]['shots']);self.assertTrue((out/'制作工作台.html').is_file())
+
+    def test_html_only_publishes_references_without_cutting_or_recording(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp);root=out/'.delivery-cache/demo-project';data=self.fixture(root,1)
+            video=out/'第1集.mp4';video.write_bytes(b'video');messages=[]
+            def prepare(*args,**kwargs):
+                self.assertFalse(kwargs['clips'])
+                return copy.deepcopy(data['episodes'][0])
+            with patch('app.ai_storyboard.routing.vision_client',return_value=None),patch('app.demo_video.prepare_episode',side_effect=prepare),patch('app.browser_capture.record_page',side_effect=AssertionError('HTML must not record')),patch('app.browser_capture.capture_png',side_effect=AssertionError('HTML must not capture')):
+                page=export_workbench(out,'测试',[video],lambda:False,lambda c,m:messages.append(m),lambda *_:None)
+            self.assertTrue(page.is_file());self.assertFalse((out/'工程演示视频.mp4').exists())
+            self.assertNotIn('失败',messages[-1])
+            public=json.loads((out/'工作台素材/project.json').read_text(encoding='utf-8'))
+            self.assertEqual(public['assets'],[])
+            self.assertTrue(any(s['kind']=='clip' for s in public['steps']))
+            self.assertTrue((out/unquote(public['episodes'][0]['shots'][0]['previewPath'])).is_file())
 
     def test_engineering_reuse_avoids_ai_and_frame_extraction(self):
         import hashlib

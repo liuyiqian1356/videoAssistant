@@ -90,6 +90,7 @@ class WorkRequest:
     generated_synopsis: str = ""
     merge_episodes: int = 1
     deliver_demo_video: bool = False
+    deliver_workbench: bool = False
     deliver_assets: bool = False
     deliver_proof: bool = False
     deliver_rails: bool = False
@@ -642,20 +643,27 @@ def _run_deliverables_impl(req, videos, out_dir, log, should_stop,
             except Exception as exc:
                 log("delivery", f"资产库生成失败 — {exc}")
     def demo_task():
-        if req.deliver_demo_video and not should_stop():
+        if (req.deliver_workbench or req.deliver_demo_video) and not should_stop():
             try:
                 # The recording must include finished scripts/assets, not race their generation.
                 if script_future is not None:
-                    log("delivery", "工程演示：等待分镜脚本完成后整理制作证明，其他交付继续")
+                    log("delivery", "工作台：等待分镜脚本完成后整理制作资料，其他交付继续")
                     try:
                         script_future.result()
                     except Exception as error:
                         log("delivery", f"分镜脚本未完成 — {type(error).__name__}：{error}；工作台继续交付已有资料")
                 if should_stop():
                     return
-                from .demo_video import export_demo
-                journal.call("demo-video", "demo-video", "工程演示视频", lambda: export_demo(
-                    out_dir, req.title, videos, should_stop, log, progress), videos=videos)
+                from .demo_video import export_demo, export_workbench
+                if req.deliver_workbench:
+                    try:
+                        journal.call("html-workbench", "html-workbench", "HTML工作台", lambda: export_workbench(
+                            out_dir, req.title, videos, should_stop, log, progress), videos=videos)
+                    except Exception as exc:
+                        if not should_stop():log('delivery',f'HTML工作台生成失败 — {exc}')
+                if req.deliver_demo_video and not should_stop():
+                    journal.call("demo-video", "demo-video", "工程演示视频", lambda: export_demo(
+                        out_dir, req.title, videos, should_stop, log, progress), videos=videos)
             except Exception as exc:
                 if not should_stop():
                     log("delivery", f"工程演示视频生成失败 — {exc}")

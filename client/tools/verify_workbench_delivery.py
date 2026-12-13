@@ -27,6 +27,17 @@ page=publish_workbench(root,cache,data,[root/'样例视频.mp4']*4,lambda:False,
 from urllib.parse import quote,unquote
 prepare='''(async()=>{if(window.__tested)return true; if(!window.demoReady)return false; window.__tested=true;
  const assert=(v,s)=>{if(!v)throw Error(s)};
+ render('assets');assert(main.textContent.includes('测试角色'),'已有资产未展示');
+ const assets=project.assets;project.assets=[];render('assets');
+ assert(main.textContent.includes('分镜参考帧 · 非独立设定图'),'未展示真实分镜参考');
+ assert(main.querySelectorAll('img').length===2,'当前集参考图片数量错误');
+ await Promise.all(Array.from(main.querySelectorAll('img')).map(i=>i.decode()));
+ assert(Array.from(main.querySelectorAll('img')).every(i=>i.naturalWidth>0),'参考素材无法加载');
+ project.assets=assets;render('assets');
+ const sample=project.episodes[0].shots[1],savedClip=sample.clipPath,savedSteps=project.steps;
+ delete sample.clipPath;project.steps=[{kind:'clip',start:0,seconds:1,episode:0,shot:1}];current=-1;
+ await window.demoFrame(.2);assert(main.querySelector('video').currentTime>=1.6,'HTML导览未从源视频分镜起点播放');
+ sample.clipPath=savedClip;project.steps=savedSteps;current=-1;
  document.querySelector('[data-episode="3"]').click();assert(document.querySelector('#subtitle').textContent.includes('第 4 集'),'第四集不可点击');
  for(const name of ['scripts','prompt','flow','video','info','assets']){document.querySelector('[data-tab="'+name+'"]').click();assert(main.innerHTML.length>40,'空模块'+name)}
  document.querySelector('[data-tab="prompt"]').click();document.querySelector('[data-shot="1"]').click();assert(main.textContent.includes('测试镜头 2'),'分镜切换失败');
