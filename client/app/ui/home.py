@@ -1,4 +1,4 @@
-"""Task-oriented entry point; all processing pages remain lazy-loaded."""
+"""Task-oriented entry point; tools share the same lazy workspaces as the sidebar."""
 from tkinter import ttk
 from . import theme
 
@@ -7,31 +7,38 @@ class HomePage(ttk.Frame):
     def __init__(self, master, navigate):
         super().__init__(master, padding=(28, 24))
         self.columnconfigure(0, weight=1)
-        ttk.Label(self, text="开始创作", style="Title.TLabel").grid(row=0, sticky="w")
-        ttk.Label(self, text="从素材到成片与交付文件，在一个工作流里完成。", foreground=theme.MUTED).grid(row=1, sticky="w", pady=(8, 22))
-        primary = ttk.Frame(self, style="Card.TFrame", padding=22)
+        ttk.Label(self, text="开始使用", style="Title.TLabel").grid(row=0, sticky="w")
+        ttk.Label(self, text="处理已有视频，或按需使用创作工具。", foreground=theme.MUTED).grid(row=1, sticky="w", pady=(8, 18))
+        primary = ttk.Frame(self, style="Card.TFrame", padding=20)
         primary.grid(row=2, sticky="ew")
-        ttk.Label(primary, text="01  选择素材     →     02  勾选交付内容     →     03  开始处理", style="Section.TLabel").pack(anchor="w")
-        ttk.Label(primary, text="已有视频？从单作品交付开始。多个剧集目录可使用批量交付。", style="Muted.TLabel").pack(anchor="w", pady=(12, 18))
+        ttk.Label(primary, text="从素材到完整交付", style="Section.TLabel").pack(anchor="w")
+        description = ttk.Label(primary, text="选择素材与处理方式 → 勾选交付内容 → 按需合并分段 → 开始处理。",
+                                style="Muted.TLabel", wraplength=700, justify="left")
+        description.pack(anchor="w", pady=(10, 14))
         actions = ttk.Frame(primary, style="Card.TFrame")
         actions.pack(anchor="w")
-        ttk.Button(actions, text="单作品交付", style="Accent.TButton", command=lambda: navigate("single")).pack(side="left")
-        ttk.Button(actions, text="批量交付", command=lambda: navigate("batch")).pack(side="left", padx=10)
-        ttk.Button(actions, text="扫描素材", command=lambda: navigate("source")).pack(side="left")
+        for label, target, accent in (("处理一个作品", "single", True),("批量处理", "batch", False),("先扫描素材", "source", False)):
+            ttk.Button(actions, text=label, style="Accent.TButton" if accent else "TButton",
+                       command=lambda key=target: navigate(key)).pack(side="left", padx=(0, 8))
         tools = ttk.Frame(self)
-        tools.grid(row=3, sticky="ew", pady=16)
+        tools.grid(row=3, sticky="ew", pady=14)
         tools.columnconfigure((0, 1), weight=1, uniform="home")
-        for col, title, description, button, target in (
-            (0, "AI 与模型", "生成新剧名、简介、分镜描述和主题海报。\n个人 API Key 优先；内置模型需卡密开通权限。", "设置 AI 模型", "ai"),
-            (1, "独立创作工具", "用 FableCut 编辑多轨视频，或从主题生成分镜。\n视频工程图请在交付内容中勾选生成。", "打开多轨剪辑", "fablecut"),
-        ):
-            card = ttk.Frame(tools, style="Card.TFrame", padding=20)
-            card.grid(row=0, column=col, sticky="nsew", padx=(0, 7) if col == 0 else (7, 0))
-            ttk.Label(card, text=title, style="Section.TLabel").pack(anchor="w")
-            ttk.Label(card, text=description, style="Muted.TLabel", wraplength=330, justify="left").pack(anchor="w", pady=(10, 18))
-            ttk.Button(card, text=button, command=lambda key=target: navigate(key)).pack(anchor="w")
-        hint = ttk.Frame(self, style="Card.TFrame", padding=20)
-        hint.grid(row=4, sticky="ew")
-        ttk.Label(hint, text="交付小贴士", style="Section.TLabel").pack(anchor="w")
-        ttk.Label(hint, text="• 视频与报告、海报、工程图可并行生成，按所需勾选即可。\n• 绿色日志表示交付或模型调用成功；红色表示失败或不可用。处理结束后可点“修复”仅重试失败步骤。\n• 更换安装版本会保留机器码、激活状态与个人配置。", style="Muted.TLabel", justify="left", wraplength=740).pack(anchor="w", pady=(10, 0))
-        self.rowconfigure(5, weight=1)
+        for i, (title, description, target) in enumerate((
+            ("剪辑与素材", "多轨剪辑、高光钩子、定长素材与集序重排。", "fablecut"),
+            ("字幕与声音", "字幕准备、人工校对与重烧；分离人声和伴奏。", "subtitles"),
+            ("分镜与海报", "编辑已有分镜与资产，独立制作海报、脚本和分轨图。", "project"),
+            ("报审与成本", "维护报审资料、检查制作证明，或手动登记成本。", "report_proof"),
+        )):
+            row,col=divmod(i,2)
+            card=ttk.Frame(tools,style="Card.TFrame",padding=18)
+            card.grid(row=row,column=col,sticky="nsew",padx=(0,6) if col==0 else (6,0),pady=5)
+            ttk.Label(card,text=title,style="Section.TLabel").pack(anchor="w")
+            hint=ttk.Label(card,text=description,style="Muted.TLabel",wraplength=300,justify="left")
+            hint.pack(anchor="w",pady=(8,12))
+            ttk.Button(card,text="打开工作区",command=lambda key=target:navigate(key)).pack(anchor="w")
+        footer=ttk.Frame(self);footer.grid(row=4,sticky="ew")
+        ttk.Button(footer,text="配置 AI 模型",command=lambda:navigate('ai')).pack(side='left')
+        ttk.Button(footer,text="查看任务与修复记录",command=lambda:navigate('tasks')).pack(side='left',padx=8)
+        tip=ttk.Label(self,text="绿色日志表示成功，红色表示失败。任务结束后，可仅修复未完成的步骤。",foreground=theme.MUTED,wraplength=700,justify='left')
+        tip.grid(row=5,sticky='ew',pady=(12,0))
+        self.rowconfigure(6,weight=1)

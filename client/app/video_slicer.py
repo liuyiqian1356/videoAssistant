@@ -54,7 +54,7 @@ def slice_video(source: Path, output_root: Path, seconds: float,
                 prefix: str = "片段", category: str = "分镜",
                 should_stop: Callable[[], bool] = lambda: False,
                 on_piece: Callable[[Path], None] = lambda _path: None, *, reuse_existing=False,
-                encoder_mode="auto", on_log=lambda _message: None, min_tail_seconds=0) -> list[Path]:
+                encoder_mode="auto", on_log=lambda _message: None, min_tail_seconds=0, expected_hashes=None) -> list[Path]:
     if not math.isfinite(seconds) or not 0.5 <= seconds <= 10800:
         raise ValueError("切片时长必须在 0.5～10800 秒之间")
     info = probe(source)
@@ -73,11 +73,23 @@ def slice_video(source: Path, output_root: Path, seconds: float,
         destination = target_dir / filename
         if reuse_existing and destination.is_file():
             try:
+                if expected_hashes is not None:
+                    import hashlib
+                    expected = expected_hashes.get(str(destination.resolve()))
+                    if not expected:raise ValueError('此分段没有完成校验记录，重新生成')
+                    digest=hashlib.sha256()
+                    with destination.open('rb') as stream:
+                        while block:=stream.read(1024*1024):
+                            if should_stop():raise ProcessingCancelled()
+                            digest.update(block)
+                    if digest.hexdigest()!=expected:raise ValueError('分段摘要变化，重新生成')
                 existing = probe(destination)
                 if abs(existing["duration"] - length) <= .15 and existing["width"] > 0 and existing.get("bit_rate",0)>=4_000_000:
                     pieces.append(destination)
                     on_piece(destination)
                     continue
+            except ProcessingCancelled:
+                raise
             except Exception:
                 pass
         if not reuse_existing:

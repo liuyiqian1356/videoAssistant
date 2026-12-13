@@ -1,6 +1,7 @@
 """Durable per-step delivery failures. Repairs never rerun completed steps."""
 from __future__ import annotations
 import dataclasses
+import hashlib
 import json
 import threading
 from pathlib import Path
@@ -23,9 +24,10 @@ def _json_value(value):
 
 
 class Journal:
-    def __init__(self, path, request=None):
+    def __init__(self, path, request=None, *, resume=False):
         self.path = Path(path)
         self.lock = threading.RLock()
+        self.resume = resume
         if request is None:
             seen = set()
             while True:
@@ -56,19 +58,82 @@ class Journal:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def record(self, key, kind, label, *, error="", **details):
+    @staticmethod
+    def _artifacts(paths):
+        artifacts = []
+        for path in paths:
+            path = Path(path)
+            if not path.is_file():
+                return []
+            if path.is_file():
+                digest = hashlib.sha256()
+                with path.open('rb') as stream:
+                    for block in iter(lambda: stream.read(1024 * 1024), b''):
+                        digest.update(block)
+                artifacts.append(dict(path=str(path.resolve()), size=path.stat().st_size, sha256=digest.hexdigest()))
+        return artifacts
+
+    def reusable(self, key):
+        if not self.resume:
+            return False
         with self.lock:
-            self.data["steps"][key] = dict(kind=kind, label=label, status="failed" if error else "complete",
+            step = dict(self.data['steps'].get(key, {}))
+        artifacts = step.get('artifacts', [])
+        if step.get('status') != 'complete' or not artifacts:
+            return False
+        try:
+            for item in artifacts:
+                path = Path(item['path'])
+                if not path.is_file() or path.stat().st_size != item['size']:
+                    return False
+                if self._artifacts([path])[0]['sha256'] != item['sha256']:
+                    return False
+            return True
+        except (OSError, KeyError, IndexError):
+            return False
+
+    @staticmethod
+    def _pack_result(value):
+        if isinstance(value, Path): return {'_path': str(value.resolve())}
+        if isinstance(value, tuple): return {'_tuple': [Journal._pack_result(v) for v in value]}
+        if isinstance(value, list): return [Journal._pack_result(v) for v in value]
+        return value
+
+    @staticmethod
+    def _unpack_result(value):
+        if isinstance(value, dict) and '_path' in value: return Path(value['_path'])
+        if isinstance(value, dict) and '_tuple' in value: return tuple(Journal._unpack_result(v) for v in value['_tuple'])
+        if isinstance(value, list): return [Journal._unpack_result(v) for v in value]
+        return value
+
+    @staticmethod
+    def _result_paths(value):
+        if isinstance(value, Path): return [value]
+        if isinstance(value, (list, tuple)):
+            return [p for v in value for p in Journal._result_paths(v)]
+        return []
+
+    def record(self, key, kind, label, *, error="", outputs=(), **details):
+        details.pop("artifacts", None)
+        artifacts = self._artifacts(outputs) if not error else []
+        with self.lock:
+            self.data["steps"][key] = dict(kind=kind, label=label, artifacts=artifacts, status="failed" if error else "complete",
                                               error=str(error)[:6000], **_json_value(details))
             self.save()
 
-    def call(self, key, kind, label, action, **details):
+    def call(self, key, kind, label, action, *, outputs=(), reuse=True, **details):
+        if reuse and self.reusable(key):
+            return self._unpack_result(self.data['steps'][key].get('result'))
+        with self.lock:
+            self.data['steps'][key] = dict(kind=kind, label=label, status='running', error='', **_json_value(details))
+            self.save()
         try:
             result = action()
         except Exception as exc:
             self.record(key, kind, label, error=str(exc), **details)
             raise
-        self.record(key, kind, label, **details)
+        self.record(key, kind, label, outputs=outputs or self._result_paths(result),
+                    result=self._pack_result(result), **details)
         return result
 
     @property
@@ -111,7 +176,11 @@ def record_episode(journal, number, video, episode):
     if episode is None:
         return
     root = journal.path.parent / "AI分镜工程图"
-    (root / f"episode-{number:04d}.json").write_text(json.dumps(episode, ensure_ascii=False), encoding="utf-8")
+    episode_path = root / f"episode-{number:04d}.json"
+    episode_path.write_text(json.dumps(episode, ensure_ascii=False), encoding="utf-8")
+    outputs = [episode_path]
+    if episode.get('renderPath'):
+        outputs.append(root / episode['renderPath'])
     errors = []
     if episode.get("renderError"):
         errors.append("浏览器渲染：" + episode["renderError"])
@@ -121,7 +190,7 @@ def record_episode(journal, number, video, episode):
     if failed_shots:
         errors.append("镜头视觉分析未完成：" + "、".join(str(s["index"]) for s in failed_shots))
     journal.record(f"engineering:{number}", "engineering", f"第{number}集 AI工程图", number=number,
-                   video=video, failed_shots=failed_shots, error="；".join(errors))
+                   video=video, failed_shots=failed_shots, outputs=outputs, error="；".join(errors))
 
 
 def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: None):
@@ -138,7 +207,7 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
     out = journal.path.parent
     workbench._BROWSER_FAILURES.pop(str((out / "AI分镜工程图").resolve()), None)
     videos = works.list_videos(req.input_dir)
-    priority = {"merge": -1, "video": 0, "analysis": 1, "slices": 2, "editor": 3, "report": 5, "engineering": 6, "index": 7, "asset-catalog": 8, "asset-image": 9, "demo-video": 10, "proof-package": 20}
+    priority = {"merge": -1, "video": 0, "analysis": 1, "slices": 2, "editor": 3, "report": 5, "engineering": 6, "index": 7, "asset-catalog": 8, "asset-image": 9, "demo-video": 10, "rail-delivery": 12, "proof-package": 20}
     snapshot = sorted(journal.failures, key=lambda item: priority.get(item[1]["kind"], 4))
     if not any(step["kind"] == "merge" for _, step in snapshot) and req.merge_episodes > 1:
         videos = works.prepare_episode_groups(videos, out, req.merge_episodes, journal, log, should_stop, progress)
@@ -176,6 +245,12 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
                     journal = current
                     raise IncompleteDelivery(current.data["steps"][key]["error"])
                 return len(current.failures)
+            elif kind == 'episode-rerun':
+                from .episode_rerun import repair_episode
+                repair_episode(journal,key,step,log,should_stop,progress)
+            elif kind == 'rail-delivery':
+                rail_videos=[Path(p) for p in step.get('videos',[])] or videos
+                works._export_rails(req,out,rail_videos,journal,log,should_stop,progress,episode_numbers=step.get('episode_numbers'))
             elif kind == "asset-catalog":
                 from .asset_library import export_assets
                 export_assets(out, log, should_stop, journal)
@@ -275,6 +350,12 @@ def repair_pending(path, log, should_stop=lambda: False, progress=lambda *_: Non
             details = {k:v for k,v in step.items() if k not in ("kind","label","status","error")}
             journal.record(key,step["kind"],label,error=str(exc),**details)
             log("delivery", f"修复失败：{label} — {exc}")
+    if (req.video_settings and req.video_settings.smart_retime and not req.video_settings.merge_full_series
+            and any(s['kind']=='video' for _,s in snapshot) and not should_stop()
+            and not any(s['kind']=='video' for _,s in journal.failures)):
+        # Newly repaired retimed video changes the delivery time axis. Continue
+        # through verified checkpoints to fill its analysis and derived outputs.
+        works.run_work(req,log,should_stop,progress=progress,resume=True)
     if (req.deliver_proof or any(s["kind"]=="proof-package" for _,s in snapshot)) and not should_stop():
         works._export_proof(dataclasses.replace(req,deliver_proof=True),out,journal,log,should_stop,progress)
     return len(journal.failures)

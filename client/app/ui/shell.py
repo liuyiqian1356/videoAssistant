@@ -22,6 +22,12 @@ from .poster_panel import PosterPanel
 from .highlight_panel import HighlightPanel
 from .report_proof_panel import ReportProofPanel
 from .work_panel import WorkPanel
+from .workspace import ScrollPage, ToolWorkspace
+from .task_center_panel import TaskCenterPanel
+from .subtitle_panel import SubtitlePanel
+from .rail_panel import RailPanel
+from .reorder_panel import ReorderPanel
+from .audio_separation_panel import AudioSeparationPanel
 
 
 class AIConfigPage(ttk.Frame):
@@ -123,26 +129,53 @@ class Shell(ttk.Frame):
         self._nav: dict = {}
         self._current = None
 
+        self._main_pages = {}
+        self._viewports = []
+        self.workspaces = {
+            "deliver": [
+                ("single", "单作品", lambda p: WorkPanel(p, batch=False)),
+                ("batch", "批量作品", lambda p: WorkPanel(p, batch=True)),
+                ("source", "扫描素材", lambda p: SourceScanPanel(p, self._use_source_selection, self._slice_source_selection)),
+            ],
+            "edit": [
+                ("fablecut", "多轨剪辑", FableCutPanel),
+                ("highlights", "高光与钩子", HighlightPanel),
+                ("fixed_slice", "导出定长素材", FixedSlicePanel),
+                ("reorder", "集序重排", ReorderPanel),
+            ],
+            "audio": [
+                ("subtitles", "字幕校对与重烧", SubtitlePanel),
+                ("audio_separation", "人声与伴奏", AudioSeparationPanel),
+            ],
+            "assets": [
+                ("project", "分镜与资产", ProjectPanel),
+                ("poster", "独立海报", PosterPanel),
+                ("storyboard", "脚本创作", lambda p: _plain(AIStoryboardFrame)(p, "AI 脚本与分镜创作")),
+                ("rails", "分轨长图", RailPanel),
+            ],
+            "report": [
+                ("report_proof", "报审与证明", ReportProofPanel),
+                ("cost", "成本记账", lambda p: _plain(CostReportFrame)(p, "成本记账")),
+            ],
+        }
+        self._aliases = {key: group for group, items in self.workspaces.items() for key, _, _ in items}
+        def workspace(key):
+            return lambda parent: ToolWorkspace(parent, self.workspaces[key], self._register_tool)
         self.groups = [
-            ("视频交付", [
+            ("工作区", [
                 ("home", "开始使用", lambda p: HomePage(p, self.show)),
-                ("source", "源内容扫描", lambda p: SourceScanPanel(p, self._use_source_selection, self._slice_source_selection)),
-                ("single", "单作品交付", lambda p: WorkPanel(p, batch=False)),
-                ("batch", "批量交付", lambda p: WorkPanel(p, batch=True)),
+                ("deliver", "处理与交付", workspace("deliver")),
+                ("tasks", "项目与任务", lambda p: TaskCenterPanel(p, lambda:self.show("single"))),
             ]),
-            ("独立创作", [
-                ("fablecut", "多轨视频剪辑", lambda p: FableCutPanel(p)),
-                ("highlights", "高光与钩子剪辑", lambda p: HighlightPanel(p)),
-                ("project", "制作工作台", lambda p: ProjectPanel(p)),
-                ("storyboard", "AI 分镜创作", lambda p: _plain(AIStoryboardFrame)(p, "AI 分镜创作")),
-                ("poster", "独立海报生成", lambda p: PosterPanel(p)),
-                ("fixed_slice", "固定时长切片", lambda p: FixedSlicePanel(p)),
+            ("创作工具", [
+                ("edit", "剪辑与素材", workspace("edit")),
+                ("audio", "字幕与声音", workspace("audio")),
+                ("assets", "分镜与海报", workspace("assets")),
+                ("report", "报审与成本", workspace("report")),
             ]),
-            ("配置与工具", [
-                ("ai", "AI 配置", lambda p: AIConfigPage(p)),
-                ("report_proof", "报审与制作证明", lambda p: ReportProofPanel(p)),
-                ("cost", "成本报表", lambda p: _plain(CostReportFrame)(p, "成本报表")),
-                ("rename", "OCR 批量改名", lambda p: _plain(_ocr_rename)(p, "OCR 批量改名")),
+            ("设置与辅助", [
+                ("ai", "AI 模型配置", AIConfigPage),
+                ("rename", "批量文件改名", lambda p: _plain(_ocr_rename)(p, "OCR 批量改名")),
             ]),
         ]
         self._factories = {key: f for _g, items in self.groups for key, _l, f in items}
@@ -167,7 +200,7 @@ class Shell(ttk.Frame):
         bar.pack_propagate(False)
 
         brand = tk.Frame(bar, bg=theme.SIDEBAR)
-        brand.pack(fill="x", padx=20, pady=(24, 8))
+        brand.pack(fill="x", padx=20, pady=(18, 14))
         tk.Label(brand, text=" V ", bg=theme.ACCENT, fg="white", font=(theme.FONT_FAMILY, 14, "bold")).pack(side="left")
         tk.Label(brand, text=APP_NAME, bg=theme.SIDEBAR, fg="white", font=(theme.FONT_FAMILY, 13, "bold")).pack(side="left", padx=10)
 
@@ -175,18 +208,25 @@ class Shell(ttk.Frame):
         nav_host.pack(fill='both',expand=True)
         nav_canvas=tk.Canvas(nav_host,bg=theme.SIDEBAR,highlightthickness=0,width=210)
         nav_scroll=ttk.Scrollbar(nav_host,orient='vertical',command=nav_canvas.yview)
-        nav_scroll.pack(side='right',fill='y');nav_canvas.pack(side='left',fill='both',expand=True)
+        nav_canvas.pack(side='left',fill='both',expand=True)
         nav_canvas.configure(yscrollcommand=nav_scroll.set)
         nav=tk.Frame(nav_canvas,bg=theme.SIDEBAR)
         window_id=nav_canvas.create_window((0,0),window=nav,anchor='nw')
-        nav.bind('<Configure>',lambda _:nav_canvas.configure(scrollregion=nav_canvas.bbox('all')))
-        nav_canvas.bind('<Configure>',lambda e:nav_canvas.itemconfigure(window_id,width=e.width))
+        def nav_layout(event=None):
+            nav_canvas.itemconfigure(window_id,width=nav_canvas.winfo_width())
+            nav_canvas.configure(scrollregion=nav_canvas.bbox('all'))
+            if nav.winfo_reqheight()>nav_canvas.winfo_height()+2:
+                nav_scroll.pack(side='right',fill='y',before=nav_canvas)
+            else:
+                nav_scroll.pack_forget();nav_canvas.yview_moveto(0)
+        nav.bind('<Configure>',nav_layout)
+        nav_canvas.bind('<Configure>',nav_layout)
         def wheel(event):
             delta=1 if getattr(event,'num',None)==5 else -1 if getattr(event,'num',None)==4 else -1 if event.delta>0 else 1
             nav_canvas.yview_scroll(delta,'units')
         for title, items in self.groups:
-            tk.Label(nav, text=title, bg=theme.SIDEBAR, fg=theme.SIDEBAR_MUTED, font=theme.FONT_SMALL, anchor="w").pack(
-                fill="x", padx=22, pady=(12, 4)
+            tk.Label(nav, text=title, bg=theme.SIDEBAR, fg="#e2e8f0", font=theme.FONT_BOLD, anchor="w").pack(
+                fill="x", padx=22, pady=(10, 3)
             )
             for key, label, _f in items:
                 lbl = ttk.Button(nav, text=label, style="Nav.TButton", command=lambda k=key: self.show(k), cursor="hand2")
@@ -197,20 +237,40 @@ class Shell(ttk.Frame):
         tk.Label(
             bar, text=f"版本 {APP_VERSION}\n{gate.expiry_text()}", bg=theme.SIDEBAR, fg=theme.SIDEBAR_MUTED,
             font=theme.FONT_SMALL, anchor="w", wraplength=165, justify="left",
-        ).pack(side="bottom", fill="x", padx=22, pady=18)
+        ).pack(side="bottom", fill="x", padx=22, pady=12)
+
+    def _register_tool(self, key, page):
+        # Preserve one instance and direct links from scan results / home / tasks.
+        self._pages[key] = page
 
     def show(self, key):
-        if self._current:
-            self._pages[self._current].pack_forget()
-            self._nav[self._current].configure(style="Nav.TButton")
-        if key not in self._pages:
-            self._pages[key] = self._factories[key](self.content)
-        self._pages[key].pack(fill="both", expand=True)
-        self._nav[key].configure(style="Selected.Nav.TButton")
-        self._current = key
+        group = self._aliases.get(key, key)
+        if group not in self._main_pages:
+            if group in self.workspaces:
+                page = self._factories[group](self.content)
+            else:
+                viewport = ScrollPage(self.content)
+                page = self._factories[group](viewport.body)
+                page.pack(fill="both", expand=True)
+                viewport.bind_content()
+                self._viewports.append(viewport)
+                self._pages[group] = page
+                page = viewport
+            self._main_pages[group] = page
+        if self._current != group:
+            if self._current:
+                self._main_pages[self._current].pack_forget()
+                self._nav[self._current].configure(style="Nav.TButton")
+            self._main_pages[group].pack(fill="both", expand=True)
+            self._nav[group].configure(style="Selected.Nav.TButton")
+            self._current = group
+        if key in self._aliases:
+            self._main_pages[group].select(key)
 
     def shutdown(self):
-        for page in self._pages.values():
+        # Workspace owns its children; standalone viewport owns only geometry.
+        for key, view in self._main_pages.items():
+            page = view if key in self.workspaces else self._pages[key]
             close = getattr(page, "shutdown", None)
-            if close:
-                close()
+            if close: close()
+        for viewport in self._viewports: viewport.shutdown()

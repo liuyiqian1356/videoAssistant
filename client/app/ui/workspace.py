@@ -1,0 +1,83 @@
+"""Lazy tool workspaces and bounded viewports, without duplicating running pages."""
+import tkinter as tk
+from tkinter import ttk
+from . import theme
+
+
+class ScrollPage(ttk.Frame):
+    def __init__(self,master,*,height=360):
+        super().__init__(master)
+        self.columnconfigure(0,weight=1);self.rowconfigure(0,weight=1)
+        self.canvas=tk.Canvas(self,bg=theme.BG,highlightthickness=0,height=height,width=600)
+        self.canvas.grid(row=0,column=0,sticky='nsew')
+        self.ybar=ttk.Scrollbar(self,orient='vertical',command=self.canvas.yview)
+        self.xbar=ttk.Scrollbar(self,orient='horizontal',command=self.canvas.xview)
+        self.canvas.configure(yscrollcommand=self.ybar.set,xscrollcommand=self.xbar.set)
+        self.body=ttk.Frame(self.canvas);self.window=self.canvas.create_window(0,0,window=self.body,anchor='nw')
+        self.body.bind('<Configure>',self._layout);self.canvas.bind('<Configure>',self._layout)
+        self._closed=False
+        self.canvas.bind('<MouseWheel>',self._wheel);self.canvas.bind('<Button-4>',self._wheel);self.canvas.bind('<Button-5>',self._wheel)
+
+    def _wheel(self,event):
+        if self.ybar.winfo_ismapped():
+            delta=-1 if getattr(event,'num',None)==4 else 1 if getattr(event,'num',None)==5 else -1 if event.delta>0 else 1
+            self.canvas.yview_scroll(delta*2,'units');return 'break'
+
+    def bind_content(self):
+        def walk(parent):
+            for child in parent.winfo_children():
+                if child.winfo_class() not in ('Text','Treeview','Listbox','TCombobox','TSpinbox'):
+                    child.bind('<MouseWheel>',self._wheel,add='+');child.bind('<Button-4>',self._wheel,add='+');child.bind('<Button-5>',self._wheel,add='+')
+                walk(child)
+        self.body.bind('<MouseWheel>',self._wheel,add='+')
+        self.body.bind('<Button-4>',self._wheel,add='+')
+        self.body.bind('<Button-5>',self._wheel,add='+')
+        walk(self.body);self.after_idle(self._layout)
+
+    def _layout(self,event=None):
+        if self._closed:return
+        cw,ch=self.canvas.winfo_width(),self.canvas.winfo_height()
+        width=max(cw,self.body.winfo_reqwidth());height=max(ch,self.body.winfo_reqheight())
+        self.canvas.itemconfigure(self.window,width=width,height=height)
+        self.canvas.configure(scrollregion=(0,0,width,height))
+        if height>ch+2:self.ybar.grid(row=0,column=1,sticky='ns')
+        else:self.ybar.grid_remove();self.canvas.yview_moveto(0)
+        if width>cw+2:self.xbar.grid(row=1,column=0,sticky='ew')
+        else:self.xbar.grid_remove();self.canvas.xview_moveto(0)
+
+    def shutdown(self):self._closed=True
+
+
+class ToolWorkspace(ttk.Frame):
+    def __init__(self,master,items,created):
+        super().__init__(master,padding=(12,10))
+        self.tabs=ttk.Notebook(self);self.tabs.pack(fill='both',expand=True)
+        self.items=items;self.created=created;self.views={};self.holders={}
+        for key,label,factory in items:
+            holder=ttk.Frame(self.tabs);self.tabs.add(holder,text=label);self.holders[key]=holder
+        self.tabs.bind('<<NotebookTabChanged>>',self._selected)
+        self.select(items[0][0])
+
+    def select(self,key):
+        if key not in self.views:
+            holder=self.holders[key]
+            # WorkPanel owns its bounded settings/log split; other tools scroll
+            # only if their requested geometry exceeds the available viewport.
+            factory=next(f for k,_,f in self.items if k==key)
+            if key in ('single','batch'):
+                page=factory(holder);page.pack(fill='both',expand=True);viewport=None
+            else:
+                viewport=ScrollPage(holder);viewport.pack(fill='both',expand=True)
+                page=factory(viewport.body);page.pack(fill='both',expand=True);viewport.bind_content()
+            self.views[key]=(page,viewport);self.created(key,page)
+        self.tabs.select(self.holders[key]);return self.views[key][0]
+
+    def _selected(self,event=None):
+        tab=self.tabs.select()
+        key=next((k for k,h in self.holders.items() if str(h)==tab),None)
+        if key:self.select(key)
+
+    def shutdown(self):
+        for page,viewport in self.views.values():
+            if hasattr(page,'shutdown'):page.shutdown()
+            if viewport:viewport.shutdown()

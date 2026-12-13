@@ -261,6 +261,10 @@ def prepare_episode_groups(videos, root: Path, group_size: int, journal, log,
             log("delivery", f"最后剩余1集，保留为新第{number}集")
             continue
         target = Path(root) / ".delivery-cache" / "merged-inputs" / f"episode-{number:04d}.mp4"
+        if journal.reusable(f"merge:{number}"):
+            merged.append(target)
+            log('delivery', f'第{number}集合并素材已校验，跳过重复检测与编码')
+            continue
         tail_trims = [0.0] * len(group)
         for index, (previous, current) in enumerate(zip(group, group[1:])):
             try:
@@ -280,9 +284,10 @@ def prepare_episode_groups(videos, root: Path, group_size: int, journal, log,
             "tail_trims": tail_trims,
         }
         marker = target.with_suffix(".json")
+        reuse_allowed = not (journal.resume and journal.data['steps'].get(f'merge:{number}', {}).get('artifacts'))
         def merge_or_reuse():
             try:
-                if target.is_file() and json.loads(marker.read_text(encoding="utf-8")) == signature:
+                if reuse_allowed and target.is_file() and json.loads(marker.read_text(encoding="utf-8")) == signature:
                     probe(target)
                     log("delivery", f"复用已合并的第{number}集素材：{target.name}")
                     return target
@@ -314,6 +319,10 @@ def prepare_full_series(videos, root: Path, journal, log, should_stop=lambda: Fa
     videos = list(videos)
     if len(videos) < 2:
         return videos
+    if journal.reusable('merge:full-series'):
+        target = Path(journal.data['steps']['merge:full-series']['target'])
+        log('delivery', '整剧母片已校验，跳过重复检测与合并编码')
+        return [target]
     trims = [0.0] * len(videos)
     for index, (previous, current) in enumerate(zip(videos, videos[1:])):
         if should_stop():
@@ -332,9 +341,10 @@ def prepare_full_series(videos, root: Path, journal, log, should_stop=lambda: Fa
                               "mtime_ns": p.stat().st_mtime_ns} for p in videos],
                  "tail_trims": trims}
     marker = target.with_suffix(".json")
+    reuse_allowed = not (journal.resume and journal.data['steps'].get('merge:full-series', {}).get('artifacts'))
     def render():
         try:
-            if target.is_file() and json.loads(marker.read_text(encoding="utf-8")) == signature:
+            if reuse_allowed and target.is_file() and json.loads(marker.read_text(encoding="utf-8")) == signature:
                 probe(target)
                 log("delivery", "复用已生成的整剧合并母片")
                 return target

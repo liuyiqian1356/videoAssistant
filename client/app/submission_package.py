@@ -60,6 +60,12 @@ def inspect_materials(folder,include_videos=True):
     for path in sorted(root.glob('*_成本配置报告.docx')):add(path,'成本报告')
     for directory in ('AI分镜工程图','工程图输出'):
         for path in sorted((root/directory).glob('*.png')):add(path,'分镜材料')
+    from .rail_delivery import current_delivery_files
+    try:
+        rail_files,rail_issues=current_delivery_files(root)
+        for path in rail_files:add(path,'分镜材料')
+        issues.extend(rail_issues)
+    except (OSError,ValueError,TypeError) as error:issues.append('分轨清单不可读：'+str(error))
     categories={row['category'] for row in files.values()}
     for category in ('作品资料','封面','成本报告','分镜材料','制作证明'):
         if category not in categories:issues.append('未找到'+category)

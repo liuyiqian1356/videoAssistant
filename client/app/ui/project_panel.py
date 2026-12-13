@@ -19,7 +19,7 @@ class ProjectPanel(ttk.Frame):
         self.output_dir=None;self.root_path=None;self.episodes=[];self.current=None;self.photo=None
         self.player=ShotPlayer()
         self.events=queue.Queue();self.stop_event=threading.Event();self.running=False;self.closed=False
-        ttk.Label(self,text='制作工作台',style='Title.TLabel').pack(anchor='w',pady=(0,12))
+        ttk.Label(self,text='分镜与资产工作台',style='Title.TLabel').pack(anchor='w',pady=(0,12))
         row=ttk.Frame(self);row.pack(fill='x')
         ttk.Entry(row,textvariable=self.folder,state='readonly').pack(side='left',fill='x',expand=True)
         self.choose_btn=ttk.Button(row,text='选择作品输出目录',command=self.choose);self.choose_btn.pack(side='left',padx=8)
@@ -46,7 +46,7 @@ class ProjectPanel(ttk.Frame):
         self.bind_btn=ttk.Button(right,text='绑定本镜头的角色／场景／道具',command=self.bind_assets);self.bind_btn.pack(anchor='w',pady=4)
         ttk.Label(right,text='分镜提示词（可编辑，保存后用于后续工程与演示）').pack(anchor='w',pady=5)
         self.prompt=tk.Text(right,height=7,wrap='word',undo=True);self.prompt.pack(fill='both',expand=True)
-        self.save_btn=ttk.Button(right,text='保存提示词',command=self.save_prompt,style='Primary.TButton');self.save_btn.pack(anchor='e',pady=6)
+        self.save_btn=ttk.Button(right,text='保存提示词',command=self.save_prompt,style='Accent.TButton');self.save_btn.pack(anchor='e',pady=6)
         self.png_btn=ttk.Button(right,text='更新本集工程图（不重复调用AI）',command=self.render_current)
         self.png_btn.pack(anchor='e',pady=3)
         toolbar=ttk.Frame(library);toolbar.pack(fill='x')
@@ -230,7 +230,7 @@ class ProjectPanel(ttk.Frame):
                 self.episodes=[updated if e['episode']==updated['episode'] else e for e in self.episodes]
                 dialog.destroy();self.show_shot();self.status.set('镜头资产绑定已保存；可更新工程图或重新生成演示视频。')
             except Exception as error:messagebox.showerror('绑定失败',str(error),parent=dialog)
-        ttk.Button(dialog,text='保存绑定',style='Primary.TButton',command=save).pack(pady=12)
+        ttk.Button(dialog,text='保存绑定',style='Accent.TButton',command=save).pack(pady=12)
         dialog.grab_set()
 
     def import_reference(self):
@@ -249,7 +249,7 @@ class ProjectPanel(ttk.Frame):
             title=name.get().strip();category=next(k for k,v in asset_library.KINDS.items() if v==kind.get());text=description.get('1.0','end-1c')
             dialog.destroy()
             self.start(lambda:asset_library.import_asset(self.output_dir,path,category,title,text))
-        ttk.Button(dialog,text='导入参考图（不调用AI）',command=save,style='Primary.TButton').pack(pady=16)
+        ttk.Button(dialog,text='导入参考图（不调用AI）',command=save,style='Accent.TButton').pack(pady=16)
         dialog.grab_set()
 
     def journal(self):

@@ -47,19 +47,33 @@ def local_model(size):
 
 
 def transcribe(video_path: Path, model_size: str = "small", language: str | None = None,
-               on_progress=None) -> list[TranscriptSegment]:
+               on_progress=None, should_stop=lambda:False) -> list[TranscriptSegment]:
     report = on_progress or (lambda message: None)
     local = local_model(model_size)
     report(f"Whisper {model_size}：" + ("使用本地模型" if local else "使用模型缓存，首次使用需下载"))
     # Whisper model and its lazy segment generator must share the same lock.
     # Batch tasks otherwise load several large models or mutate one concurrently.
-    with _lock:
+    from ..dedup.processor import ProcessingCancelled
+    while not _lock.acquire(timeout=.2):
+        if should_stop():raise ProcessingCancelled()
+    try:
+        if should_stop():raise ProcessingCancelled()
         model = _get_model(model_size)
         with tempfile.TemporaryDirectory() as td:
             wav_path = Path(td) / "audio.wav"
-            extract_audio_wav(video_path, wav_path)
+            # Cancellable extraction for long episodes, with explicit UTF-8 diagnostics.
+            from ..subtitle_workbench import _run
+            from ..media_tools import executable
+            from .ffmpeg_tools import probe_duration_seconds
+            _run([executable('ffmpeg'),'-hide_banner','-nostdin','-v','error','-y','-i',str(Path(video_path).resolve()),
+                  '-vn','-ac','1','-ar','16000','-progress','pipe:1',str(wav_path)],Path(td),should_stop,
+                 lambda _:None,probe_duration_seconds(video_path))
             segments, _info = model.transcribe(str(wav_path), language=language, vad_filter=True)
-            result = [TranscriptSegment(start=s.start, end=s.end, text=s.text.strip())
-                      for s in segments if s.text.strip()]
+            result = []
+            for s in segments:
+                if should_stop():raise ProcessingCancelled()
+                if s.text.strip():result.append(TranscriptSegment(start=s.start,end=s.end,text=s.text.strip()))
+    finally:
+        _lock.release()
     report(f"Whisper 转写已完成：{len(result)} 条台词")
     return result

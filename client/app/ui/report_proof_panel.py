@@ -36,6 +36,7 @@ class ReportProofPanel(ttk.Frame):
         bar=ttk.Frame(form,style='Card.TFrame');bar.grid(row=9,column=0,columnspan=2,sticky='ew')
         ttk.Button(bar,text='保存默认资料',style='Accent.TButton',command=self.save).pack(side='left')
         ttk.Button(bar,text='预览报告',command=self.preview).pack(side='left',padx=8)
+        ttk.Button(bar,text='模板库与字段校准…',command=self.templates).pack(side='left')
         self.preview_label=ttk.Label(config,anchor='center');self.preview_label.grid(row=0,column=1,sticky='n')
         ttk.Label(proof,text='选择作品输出目录，将已生成的分镜、提示词、资产、报告、演示与截图整理为ZIP。',wraplength=780).pack(anchor='w')
         row=ttk.Frame(proof);row.pack(fill='x',pady=16)
@@ -86,6 +87,13 @@ class ReportProofPanel(ttk.Frame):
             self.preview_label.configure(image=self.preview_label.photo)
             self.status.set('已预览当前未保存资料，实际交付按真实作品信息填入。')
         except Exception as error:messagebox.showerror('预览失败',str(error),parent=self)
+    def templates(self):
+        from .template_dialog import manage_templates
+        def selected(path):
+            self.vars['cost_template'].set(path)
+            self.save()
+        manage_templates(self,selected,self.vars['cost_template'].get())
+
     def choose(self):
         if self.running:return
         path=filedialog.askdirectory(parent=self,title='选择作品输出目录')

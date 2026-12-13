@@ -1,6 +1,4 @@
-"""The "single work" and "batch" pages. Same layout as the reference
-screenshot: input/output card top-left, processing/deliverables card
-top-right, two log panes (main task / deliverable) underneath.
+"""Single / batch delivery with bounded settings tabs and persistent logs.
 
 The pipeline runs in a worker thread; log lines cross back through a
 queue.Queue drained on the Tk main thread via after() -- same pattern as
@@ -15,10 +13,12 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from .. import works
-from ..delivery_repair import pending_count, repair_pending, Journal
+from ..delivery_repair import pending_count, Journal
+from .. import task_center
 from ..dedup.processor import VIDEO_MODES
 from ..dedup import settings_store
 from . import theme
+from .workspace import ScrollPage
 from .log_style import configure_log, log_tags
 from .video_settings_dialog import edit_video_settings
 
@@ -50,6 +50,8 @@ class WorkPanel(ttk.Frame):
         self.demo_video_var = tk.BooleanVar(value=False)
         self.assets_var = tk.BooleanVar(value=False)
         self.proof_var = tk.BooleanVar(value=False)
+        self.rails_var = tk.BooleanVar(value=False)
+        self.rail_transcript_var = tk.BooleanVar(value=False)
         self.merge_episodes_var = tk.BooleanVar(value=False)
         self.merge_group_size_var = tk.StringVar(value="2")
         self.video_settings = settings_store.load()
@@ -71,17 +73,31 @@ class WorkPanel(ttk.Frame):
         self._worker = None
 
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(2, weight=1)
-
-        ttk.Label(self, text="批量处理" if batch else "单作品处理", style="Title.TLabel").grid(
-            row=0, column=0, sticky="w", pady=(0, 14)
-        )
-        top = ttk.Frame(self)
-        top.grid(row=1, column=0, sticky="ew")
-        top.grid_columnconfigure((0, 1), weight=1, uniform="top")
-        self._build_input_card(top).grid(row=0, column=0, sticky="new", padx=(0, 7))
-        self._build_process_card(top).grid(row=0, column=1, sticky="new", padx=(7, 0))
-        self._build_log_area().grid(row=2, column=0, sticky="nsew", pady=(14, 0))
+        self.grid_rowconfigure(1, weight=1)
+        ttk.Label(self, text="批量处理与交付" if batch else "视频处理与交付", style="Title.TLabel").grid(row=0,column=0,sticky='w',pady=(0,10))
+        self.panes=ttk.Panedwindow(self,orient='vertical')
+        self.panes.grid(row=1,column=0,sticky='nsew')
+        settings=ttk.Frame(self.panes);self.panes.add(settings,weight=3)
+        self.config_tabs=ttk.Notebook(settings);self.config_tabs.pack(fill='both',expand=True)
+        self._settings_views=[]
+        for key,label in (('source','素材与处理'),('delivery','交付内容'),('merge','合并与分段')):
+            view=ScrollPage(self.config_tabs,height=300);self.config_tabs.add(view,text=label)
+            self._settings_views.append(view);setattr(self,key+'_tab',view)
+        top=self.source_tab.body;top.columnconfigure((0,1),weight=1,uniform='top')
+        self.input_card=self._build_input_card(top)
+        self.process_card=self._build_process_card(top)
+        self._source_wide=None
+        self.source_tab.canvas.bind('<Configure>',self._reflow_source,add='+')
+        self._reflow_source()
+        self._build_delivery_options(self.delivery_tab.body)
+        self._build_merge_options(self.merge_tab.body)
+        for view in self._settings_views:view.bind_content()
+        self.log_area=self._build_log_area();self.panes.add(self.log_area,weight=2)
+        self._placed=False
+        def initial_split(event):
+            if not self._placed and event.height>150:
+                self._placed=True;self.panes.sashpos(0,min(340,max(180,event.height-190)))
+        self.panes.bind('<Configure>',initial_split)
         self.task_var.trace_add("write", lambda *_: self._sync_task_type())
         self.mode_var.trace_add("write", lambda *_: self._sync_mode())
         self.cost_var.trace_add("write", lambda *_: self._sync_template_visibility())
@@ -89,7 +105,7 @@ class WorkPanel(ttk.Frame):
         self.full_series_var.trace_add("write", lambda *_: self._on_merge_option("full"))
 
         bar = ttk.Frame(self)
-        bar.grid(row=3, column=0, sticky="ew", pady=(12, 0))
+        bar.grid(row=2, column=0, sticky="ew", pady=(12, 0))
         self.run_btn = ttk.Button(bar, text="开始处理", style="Accent.TButton", command=self.start)
         self.run_btn.pack(side="left")
         self.stop_btn = ttk.Button(bar, text="停止", command=self.stop, state="disabled")
@@ -98,16 +114,23 @@ class WorkPanel(ttk.Frame):
         style.configure("Repair.TButton", foreground="#dc2626")
         style.map("Repair.TButton", foreground=[("active", "#b91c1c"), ("!disabled", "#dc2626")])
         self.repair_btn = ttk.Button(bar, text="修复", style="Repair.TButton", command=self.repair)
-        self.progress_bar = ttk.Progressbar(bar, length=96, maximum=100)
-        self.progress_bar.pack(side="right")
+        self.progress_bar = ttk.Progressbar(bar, length=120, maximum=100)
+        self.progress_bar.pack(side="right",padx=(8,0))
         ttk.Label(bar, textvariable=self.status_var, foreground=theme.MUTED).pack(
-            side="left", fill="x", expand=True, padx=14)
+            side="left", fill="x", expand=True, padx=10)
 
         self.in_var.trace_add("write", lambda *_: (self._refresh_found(), self._find_repairs()))
         self.out_var.trace_add("write", lambda *_: self._find_repairs())
         self._sync_task_type()
 
     # ---- cards -----------------------------------------------------------------
+
+    def _reflow_source(self,event=None):
+        wide=(event.width if event is not None else self.source_tab.canvas.winfo_width())>=790
+        if wide==self._source_wide:return
+        self._source_wide=wide
+        self.input_card.grid(row=0,column=0,columnspan=1 if wide else 2,sticky='nsew',padx=(0,6) if wide else 0,pady=6)
+        self.process_card.grid(row=0 if wide else 1,column=1 if wide else 0,columnspan=1 if wide else 2,sticky='nsew',padx=(6,0) if wide else 0,pady=6)
 
     def _card(self, parent, heading):
         card = ttk.Frame(parent, style="Card.TFrame", padding=18)
@@ -139,15 +162,15 @@ class WorkPanel(ttk.Frame):
         return card
 
     def _build_process_card(self, parent):
-        card = self._card(parent, "处理与交付")
+        card = self._card(parent, "处理方式")
         card.grid_columnconfigure((0, 1), weight=1, uniform="controls")
         ttk.Label(card, text="任务类型", style="Card.TLabel").grid(row=1, column=0, sticky="w", pady=(4, 3))
-        ttk.Combobox(card, textvariable=self.task_var, values=list(works.TASK_MODES),
+        ttk.Combobox(card, textvariable=self.task_var, values=works.TASK_TYPES,
                      state="readonly", width=12).grid(row=2, column=0, sticky="ew", padx=(0, 12))
         self.mode_label = ttk.Label(card, text="分析方式", style="Card.TLabel")
         self.mode_label.grid(row=1, column=1, sticky="w", pady=(4, 3))
         self.mode_box = ttk.Combobox(card, textvariable=self.mode_var,
-                                     values=works.TASK_MODES[works.TASK_ANALYSIS], state="readonly", width=18)
+                                     values=works.TASK_MODES[works.TASK_VIDEO], state="readonly", width=18)
         self.mode_box.grid(row=2, column=1, sticky="ew")
         self.model_label = ttk.Label(card, text="转写模型（Whisper）", style="Card.TLabel")
         self.model_label.grid(row=3, column=0, sticky="w", pady=(8, 3))
@@ -155,11 +178,21 @@ class WorkPanel(ttk.Frame):
                                       values=works.WHISPER_MODELS, state="readonly", width=12)
         self.model_box.grid(row=4, column=0, sticky="ew", padx=(0, 12))
 
-        self.delivery_separator = ttk.Separator(card)
-        self.delivery_separator.grid(row=5, column=0, columnspan=2, sticky="ew", pady=8)
-        self.delivery_label = ttk.Label(card, text="交付内容", style="Card.TLabel")
-        self.delivery_label.grid(row=6, column=0, columnspan=2, sticky="w", pady=(0, 4))
-        self._delivery_checks = []
+        self.mode_hint_var.set('')
+        hint=ttk.Label(card,textvariable=self.mode_hint_var,style='Muted.TLabel',wraplength=300,justify='left')
+        hint.grid(row=6,column=0,columnspan=2,sticky='ew',pady=(12,8))
+        card.bind('<Configure>',lambda event:hint.configure(wraplength=max(180,event.width-40)))
+        self.video_settings_btn=ttk.Button(card,text='画质与处理参数…',command=self.edit_video_settings)
+        self.video_settings_btn.grid(row=7,column=0,sticky='w',pady=6)
+        self.scheme_btn=ttk.Button(card,text='处理方案库…',command=self.edit_schemes)
+        self.scheme_btn.grid(row=7,column=1,sticky='w',pady=6)
+        return card
+
+    def _build_delivery_options(self,parent):
+        parent.columnconfigure((0,1),weight=1,uniform='delivery')
+        self.delivery_label=ttk.Label(parent,text='选中的内容将随成片一起交付',foreground=theme.MUTED)
+        self.delivery_label.grid(row=0,column=0,columnspan=2,sticky='w',pady=(10,6))
+        self._delivery_checks=[]
         delivery_options = (
             ("分镜分析报告（Word）", "分镜分析报告", self.report_var),
             ("成本配置报告", "成本配置报告", self.cost_var),
@@ -171,16 +204,39 @@ class WorkPanel(ttk.Frame):
             ("工程演示视频（MP4）", "工程演示视频", self.demo_video_var),
             ("资产库与独立设定图（AI）", "资产库与设定图", self.assets_var),
             ("结构化制作证明包（ZIP）", "结构化证明包", self.proof_var),
+            ("分轨长图（镜头／波形／对白）", "分轨长图", self.rails_var),
+            ("分轨含本地对白转写（较慢）", "分轨对白转写", self.rail_transcript_var),
         )
-        for i, (text, _, var) in enumerate(delivery_options):
-            check = ttk.Checkbutton(card, text=text, variable=var, style="Card.TCheckbutton")
-            row, column = divmod(i, 2)
-            check.grid(row=7 + row, column=column, sticky="w", pady=1)
+        groups={}
+        for title,col,ids in (('文档与制作证明',0,(0,1,3,8,7,9)),('海报、素材与工程',1,(4,2,5,6,10,11))):
+            box=self._card(parent,title)
+            box.grid(row=1,column=col,sticky='nsew',padx=(0,6) if col==0 else (6,0),pady=6)
+            for j,i in enumerate(ids):groups[i]=(box,j+1)
+        for i,(full,short,var) in enumerate(delivery_options):
+            box,row=groups[i]
+            text='为分轨增加对白（本地转写）' if i==11 else short
+            if i==2:text='固定时长素材（10秒）'
+            check=ttk.Checkbutton(box,text=text,variable=var,style='Card.TCheckbutton')
+            check.grid(row=row,column=0,sticky='w',pady=3,padx=(18 if i==11 else 0,0))
             self._delivery_checks.append(check)
-        self.slice_check = self._delivery_checks[2]
-        self.editor_capture_check = self._delivery_checks[6]
+        self.slice_check=self._delivery_checks[2];self.editor_capture_check=self._delivery_checks[6]
+        self.cost_template_label=ttk.Label(parent,text='成本报告自定义模板（可选）',foreground=theme.MUTED)
+        self.cost_template_label.grid(row=3,column=0,columnspan=2,sticky='w',pady=(8,2))
+        self.cost_template_row=ttk.Frame(parent);self.cost_template_row.grid(row=4,column=0,columnspan=2,sticky='ew',pady=(0,8));self.cost_template_row.columnconfigure(0,weight=1)
+        ttk.Entry(self.cost_template_row,textvariable=self.cost_template_var,state='readonly').grid(row=0,column=0,sticky='ew')
+        ttk.Button(self.cost_template_row,text='选择Word模板',command=self.choose_cost_template).grid(row=0,column=1,padx=(8,0))
+        ttk.Button(self.cost_template_row,text='模板库与校准…',command=self.edit_cost_templates).grid(row=0,column=2,padx=(8,0))
+        def sync_rails(*_):
+            if self.rail_transcript_var.get() and not self.rails_var.get():self.rails_var.set(True)
+        def parent_rails(*_):
+            if not self.rails_var.get():self.rail_transcript_var.set(False)
+        self.rail_transcript_var.trace_add('write',sync_rails);self.rails_var.trace_add('write',parent_rails)
+
+    def _build_merge_options(self,parent):
+        parent.columnconfigure(0,weight=1)
+        card=self._card(parent,'集数编排');card.grid(row=0,column=0,sticky='ew',pady=8)
         self.merge_frame = ttk.Frame(card, style="Card.TFrame")
-        self.merge_frame.grid(row=12, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        self.merge_frame.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         validate_number=(self.register(lambda value: value=="" or (value.isascii() and value.isdecimal() and len(value)<=3)), "%P")
         def number_entry(parent, variable):
             return ttk.Entry(parent,width=5,justify="center",textvariable=variable,
@@ -213,31 +269,6 @@ class WorkPanel(ttk.Frame):
                   style="Muted.TLabel",wraplength=440,justify="left").pack(anchor="w",padx=(25,0),pady=(7,0))
         ttk.Label(self.merge_frame,text="两种方式任选其一；每段2–180分钟，按集数合并支持2–99集。",
                   style="Muted.TLabel",wraplength=400,justify="left").pack(anchor="w",pady=(7,0))
-        self.cost_template_label = ttk.Label(card, text="成本配置报告模板（可选）", style="Muted.TLabel")
-        self.cost_template_label.grid(row=13, column=0, columnspan=2, sticky="w", pady=(8, 2))
-        template_row = ttk.Frame(card, style="Card.TFrame")
-        self.cost_template_row = template_row
-        template_row.grid(row=14, column=0, columnspan=2, sticky="ew")
-        template_row.grid_columnconfigure(0, weight=1)
-        ttk.Entry(template_row, textvariable=self.cost_template_var, state="readonly").grid(row=0, column=0, sticky="ew")
-        ttk.Button(template_row, text="上传模板…", command=self.choose_cost_template).grid(row=0, column=1, padx=(6, 0))
-        hint = ttk.Label(card, textvariable=self.mode_hint_var, style="Muted.TLabel", wraplength=340)
-        hint.grid(row=15, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        full_label_width = max(check.winfo_reqwidth() for check in self._delivery_checks)
-
-        def fit_labels(width):
-            inner_width = max(1, width - 38)
-            hint.configure(wraplength=inner_width)
-            for check, (full, short, _) in zip(self._delivery_checks, delivery_options):
-                if check is self.slice_check and self.mode_var.get() in VIDEO_MODES:
-                    full = f"固定时长切片（{works.DEFAULT_SLICE_SECONDS} 秒）"
-                    short = "固定时长切片"
-                check.configure(text=full if inner_width >= 2 * full_label_width else short)
-
-        card.bind("<Configure>", lambda event: fit_labels(event.width))
-        self.task_var.trace_add("write", lambda *_: fit_labels(card.winfo_width()))
-        self.video_settings_btn = ttk.Button(card, text="视频处理设置…", command=self.edit_video_settings)
-        self.video_settings_btn.grid(row=16, column=0, columnspan=2, sticky="w", pady=(8, 0))
         return card
 
     def _sync_task_type(self):
@@ -254,14 +285,18 @@ class WorkPanel(ttk.Frame):
         mode = self.mode_var.get()
         video_mode = mode in VIDEO_MODES
         show_delivery = self.task_var.get() in (works.TASK_ANALYSIS, works.TASK_VIDEO)
-        for widget in (self.delivery_separator, self.delivery_label, *(check for check in self._delivery_checks if check is not self.editor_capture_check)):
+        for widget in (self.delivery_label, *(check for check in self._delivery_checks if check is not self.editor_capture_check)):
             widget.grid() if show_delivery else widget.grid_remove()
         self.editor_capture_check.grid() if video_mode else self.editor_capture_check.grid_remove()
+        self.config_tabs.tab(self.delivery_tab,state='normal' if show_delivery else 'hidden')
+        self.config_tabs.tab(self.merge_tab,state='normal' if video_mode else 'hidden')
+        self.slice_check.configure(text='固定时长素材（10秒）' if video_mode else '按镜头导出素材')
         self._sync_merge_controls()
         self._sync_template_visibility()
         for widget in (self.model_label, self.model_box):
             widget.grid() if mode == works.MODE_WITH_TRANSCRIPT else widget.grid_remove()
         self.video_settings_btn.grid() if video_mode else self.video_settings_btn.grid_remove()
+        self.scheme_btn.grid() if video_mode else self.scheme_btn.grid_remove()
         if video_mode:
             self.mode_hint_var.set("交付按最终集数生成。合并时会检测并去除重复片尾，支持慢放重复画面；素材默认每10秒一份。")
         elif mode == works.MODE_DUPLICATE_SCAN:
@@ -330,6 +365,48 @@ class WorkPanel(ttk.Frame):
         if path:
             self.cost_template_var.set(path)
 
+    def _capture_scheme(self):
+        from .. import processing_schemes
+        mode=self.mode_var.get()
+        if mode not in VIDEO_MODES:raise ValueError('请先选择视频输出模式')
+        segment,tail=self._segment_values()
+        count=int(self.merge_group_size_var.get()) if self.merge_episodes_var.get() else 1
+        if self.merge_episodes_var.get() and not 2<=count<=99:raise ValueError('按集数合并需为2～99集')
+        settings=dataclasses.replace(self.video_settings.get(mode,works.PRESETS[mode]),
+            merge_full_series=self.full_series_var.get(),long_video_segment_minutes=segment,long_video_min_tail_minutes=tail)
+        options={key:getattr(self,attr).get() for key,attr in self._scheme_variables().items()}
+        options.update(merge_episodes=count,whisper_model=self.model_var.get())
+        return processing_schemes.validate(dict(schema=processing_schemes.SCHEMA,name='当前设置',mode=mode,settings=dataclasses.asdict(settings),options=options))
+
+    def edit_cost_templates(self):
+        from .template_dialog import manage_templates
+        manage_templates(self,self.cost_template_var.set,self.cost_template_var.get())
+
+    @staticmethod
+    def _scheme_variables():
+        return dict(deliver_report='report_var',deliver_cost='cost_var',deliver_storyboard='board_var',
+            deliver_clips='clips_var',deliver_poster='poster_var',deliver_engineering='engineering_var',
+            deliver_editor_capture='editor_capture_var',deliver_demo_video='demo_video_var',
+            deliver_assets='assets_var',deliver_proof='proof_var',deliver_rails='rails_var',rail_transcript='rail_transcript_var')
+
+    def _apply_scheme(self,value):
+        from .. import processing_schemes
+        value=processing_schemes.validate(value);mode=value['mode'];settings=works.VideoSettings(**value['settings'])
+        updated=dict(self.video_settings);updated[mode]=settings;settings_store.save(updated)
+        self.video_settings=updated;self.task_var.set(works.TASK_VIDEO);self.mode_var.set(mode)
+        self.merge_episodes_var.set(False);self.full_series_var.set(False)
+        self.long_segment_var.set(str(settings.long_video_segment_minutes));self.min_tail_var.set(str(settings.long_video_min_tail_minutes or 2))
+        count=value['options'].get('merge_episodes',1);self.merge_group_size_var.set(str(count if count>1 else 2))
+        self.merge_episodes_var.set(count>1);self.full_series_var.set(settings.merge_full_series)
+        for key,attr in self._scheme_variables().items():
+            if key in value['options']:getattr(self,attr).set(value['options'][key])
+        self.model_var.set(value['options'].get('whisper_model','small'))
+        self.status_var.set('已应用处理方案：'+value['name']);self._sync_mode()
+
+    def edit_schemes(self):
+        from .scheme_dialog import manage_schemes
+        manage_schemes(self,self._capture_scheme,self._apply_scheme)
+
     def _sync_template_visibility(self):
         if self.task_var.get() in (works.TASK_ANALYSIS, works.TASK_VIDEO) and self.cost_var.get():
             self.cost_template_label.grid()
@@ -364,7 +441,7 @@ class WorkPanel(ttk.Frame):
         box.grid_columnconfigure(0, weight=1)
         box.grid_rowconfigure(0, weight=1)
         text = tk.Text(
-            box, height=10, wrap="word", state="disabled", bg="#fafbfd", fg=theme.TEXT, relief="flat",
+            box, height=5, width=30, wrap="word", state="disabled", bg="#fafbfd", fg=theme.TEXT, relief="flat",
             font=(theme.FONT_FAMILY, 9), padx=8, pady=6, highlightthickness=1, highlightbackground=theme.BORDER,
         )
         configure_log(text)
@@ -427,7 +504,7 @@ class WorkPanel(ttk.Frame):
         if not out_dir:
             messagebox.showwarning("提示", "请先选择输出目录")
             return
-        if self.mode_var.get() not in VIDEO_MODES and self.mode_var.get() != works.MODE_DUPLICATE_SCAN and not (self.report_var.get() or self.cost_var.get() or self.board_var.get() or self.clips_var.get() or self.poster_var.get() or self.engineering_var.get()):
+        if self.mode_var.get() not in VIDEO_MODES and self.mode_var.get() != works.MODE_DUPLICATE_SCAN and not (self.report_var.get() or self.cost_var.get() or self.board_var.get() or self.clips_var.get() or self.poster_var.get() or self.engineering_var.get() or self.rails_var.get()):
             messagebox.showwarning("提示", "请至少勾选一项交付内容")
             return
 
@@ -488,6 +565,7 @@ class WorkPanel(ttk.Frame):
                 deliver_demo_video=self.demo_video_var.get(),
                 deliver_assets=self.assets_var.get(),
                 deliver_proof=self.proof_var.get(),
+                deliver_rails=self.rails_var.get(), rail_transcript=self.rails_var.get() and self.rail_transcript_var.get(),
                 cost_template_path=Path(self.cost_template_var.get()) if self.cost_template_var.get() else None,
                 video_settings=dataclasses.replace(
                     self.video_settings.get(mode, works.PRESETS.get(mode, works.PRESETS[works.MODE_SMART_DEDUP])),
@@ -511,6 +589,21 @@ class WorkPanel(ttk.Frame):
 
         def worker():
             total_ok = total_failed = 0
+            if self.batch:
+                try:
+                    from .. import batch_queue
+                    batch_id=batch_queue.enqueue(requests)
+                    self._queue.put(('log',('', 'main', f'整批队列已保存：{len(requests)}个作品；中断后可在项目与任务中继续整批')))
+                    total_ok,total_failed=batch_queue.run(batch_id,
+                        lambda title,ch,msg:self._queue.put(('log',(title,ch,msg))),
+                        self._stop.is_set,
+                        progress=lambda stage,percent:self._queue.put(('progress',(stage,percent))),
+                        on_journal=lambda path:self._queue.put(('journal',path)))
+                except Exception as exc:
+                    self._queue.put(('log',('', 'main', f'整批队列未完成 — {type(exc).__name__}：{exc}')))
+                    total_failed=1
+                self._queue.put(('done',(total_ok,total_failed)))
+                return
             for index, req in enumerate(requests, start=1):
                 if self._stop.is_set():
                     break
@@ -521,7 +614,7 @@ class WorkPanel(ttk.Frame):
 
                 report_progress("正在准备", None)
                 try:
-                    ok, failed = works.run_work(
+                    ok, failed = task_center.run_work(
                         req,
                         lambda ch, msg, w=req.title: self._queue.put(("log", (w, ch, msg))),
                         self._stop.is_set,
@@ -581,7 +674,7 @@ class WorkPanel(ttk.Frame):
                 if self._stop.is_set(): break
                 try:
                     title = Journal(path).data["request"]["title"]
-                    repair_pending(path,
+                    task_center.repair_work(path,
                         lambda ch, msg, w=title: self._queue.put(("log", (w, ch, msg))),
                         self._stop.is_set,
                         lambda stage, percent: self._queue.put(("progress", (stage, percent))))
@@ -679,6 +772,7 @@ class WorkPanel(ttk.Frame):
         self._render_logs()
 
     def shutdown(self):
+        for view in self._settings_views:view.shutdown()
         self._closed = True
         self._stop.set()
         if self._worker and self._worker.is_alive():

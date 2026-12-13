@@ -124,7 +124,7 @@ def main() -> int:
                 "-f", "lavfi", "-i", "sine=frequency=1000:duration=0.4", "-shortest",
                 "-c:v", "libx264", "-c:a", "aac", str(sample),
             ],
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
         if transcode.returncode != 0 or not sample.is_file() or sample.stat().st_size == 0:
             print(f"Bundled FFmpeg transcode smoke check failed:\n{transcode.stderr[-1000:]}", file=sys.stderr)

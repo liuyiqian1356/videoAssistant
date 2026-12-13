@@ -13,22 +13,23 @@ import time
 _MODEL_HASH = '7df918ac3921d3daf0aae1d219776cf0dc4e4935f035af81841b40adcf74fdf2'
 _lock = threading.Lock()
 _model = None
+_model_device = None
 _ocr = None
 
 
-def resources():
-    global _model, _ocr
+def resources(device='auto', log=lambda _:None):
+    global _model, _ocr, _model_device
     import onnxruntime as ort
     from rapidocr import RapidOCR
-    if _model is None:
+    if _model is None or _model_device != device:
         path = Path(__file__).resolve().parents[1]/'assets/models/lama.onnx'
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != _MODEL_HASH:
             raise RuntimeError('字幕修复模型缺失或校验失败，请重新安装完整客户端')
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = 2
-        options.inter_op_num_threads = 1
-        options.log_severity_level = 3
-        _model = ort.InferenceSession(str(path), sess_options=options, providers=['CPUExecutionProvider'])
+        from .acceleration import Inference
+        _model = Inference(path,device,log,ort)
+        _model_device = device
+    if hasattr(_model, 'log'):_model.log = log
+    if hasattr(_model, 'provider'):log('当前字幕修复后端：'+_model.provider)
     if _ocr is None:
         _ocr = RapidOCR()
     return _model, _ocr
@@ -140,14 +141,14 @@ def erase_video(source, target, settings, should_stop, log, progress, report_pat
         if settings.subtitle_temporal:
             from .temporal import TemporalStabilizer
             temporal = TemporalStabilizer()
-        model, ocr = resources()
+        model, ocr = resources(settings.subtitle_device,log)
         info = probe(source)
         rate = Fraction(info['frame_rate'])
         if not 0 < float(rate) <= 240:
             raise ValueError('字幕擦除不支持当前帧率')
         width, height = info['width'], info['height']
         ffmpeg = executable('ffmpeg')
-        log(f'整片字幕擦除：LaMa 本地修复，识别区域 {settings.subtitle_top}～{settings.subtitle_bottom}%，逐帧检查，CPU 处理较慢')
+        log(f'整片字幕擦除：LaMa 本地修复，识别区域 {settings.subtitle_top}～{settings.subtitle_bottom}%，逐帧检查；实际计算后端见上方日志')
         with tempfile.TemporaryFile() as decode_errors, tempfile.TemporaryFile() as encode_errors:
             decoder = subprocess.Popen([ffmpeg,'-v','error','-nostdin','-i',str(source),'-an',
                 '-vf',f'fps={rate}','-pix_fmt','bgr24','-f','rawvideo','pipe:1'],
@@ -221,6 +222,7 @@ def erase_video(source, target, settings, should_stop, log, progress, report_pat
         report['error'] = str(error)
         raise
     finally:
+        if hasattr(_model, 'diagnostics'):report['inference'] = _model.diagnostics()
         if temporal is not None:
             report['temporal_blended_frames']=temporal.blended_frames
             report['temporal_rejected_frames']=temporal.rejected_frames

@@ -23,6 +23,7 @@ def export_cost_png(source, target, title, count, seconds, template, should_stop
     profile=report_profile if report_profile is not None else report_settings.snapshot()
     if profile.get('_error'):raise ValueError(profile['_error'])
     profile=report_settings.validate(profile)
+    template=Path(template or profile['cost_template']) if template or profile['cost_template'] else None
     profile_id=report_settings.identity(profile)
     marker=target/'.cost-report-state.json'
     import json
@@ -63,6 +64,9 @@ def export_cost_png(source, target, title, count, seconds, template, should_stop
 
 
 def _render_template(folder, target, title, count, seconds, template, profile=None):
+    if Path(template).suffix.lower()=='.json':
+        from ..report_templates import render
+        return render(template,target,title,count,seconds,profile or {})
     import fitz
 
     candidates = [

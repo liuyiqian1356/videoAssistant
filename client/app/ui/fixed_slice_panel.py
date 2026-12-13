@@ -29,7 +29,7 @@ class FixedSlicePanel(ttk.Frame):
         self._worker = None
         self.running = False
 
-        ttk.Label(self, text="固定时长切片", style="Title.TLabel").pack(anchor="w", pady=(0, 14))
+        ttk.Label(self, text="导出定长素材", style="Title.TLabel").pack(anchor="w", pady=(0, 14))
         card = ttk.Frame(self, style="Card.TFrame", padding=18)
         card.pack(fill="both", expand=True)
         actions = ttk.Frame(card)
@@ -42,7 +42,7 @@ class FixedSlicePanel(ttk.Frame):
 
         options = ttk.Frame(card)
         options.pack(fill="x")
-        ttk.Label(options, text="每片秒数").grid(row=0, column=0, sticky="w")
+        ttk.Label(options, text="素材时长（秒）").grid(row=0, column=0, sticky="w")
         ttk.Entry(options, textvariable=self.seconds_var, width=10).grid(row=1, column=0, sticky="w", pady=(4, 10))
         ttk.Label(options, text="文件名前缀").grid(row=0, column=1, sticky="w", padx=(16, 0))
         ttk.Entry(options, textvariable=self.prefix_var, width=18).grid(row=1, column=1, padx=(16, 0), pady=(4, 10))
@@ -55,7 +55,7 @@ class FixedSlicePanel(ttk.Frame):
 
         bar = ttk.Frame(card)
         bar.pack(fill="x", pady=(14, 8))
-        self.start_btn = ttk.Button(bar, text="开始切片", style="Accent.TButton", command=self.start)
+        self.start_btn = ttk.Button(bar, text="导出素材", style="Accent.TButton", command=self.start)
         self.start_btn.pack(side="left")
         self.stop_btn = ttk.Button(bar, text="停止", command=self.stop, state="disabled")
         self.stop_btn.pack(side="left", padx=8)

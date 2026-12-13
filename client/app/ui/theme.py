@@ -111,6 +111,31 @@ def apply(root):
         ]}),
     ])
 
+    # Clam expands selected tabs by default. Keep every state the same size
+    # and retain a background element so the selected fill is actually painted.
+    tab_selected = "#dbeafe"
+    tab_hover = "#e7eef8"
+    s.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(0, 0, 0, 8))
+    s.configure("TNotebook.Tab", background=BG, foreground=MUTED,
+                padding=(16, 9), borderwidth=0, anchor="center", relief="flat", shiftrelief=0)
+    s.map("TNotebook.Tab",
+          padding=[("selected", (16, 9)), ("!selected", (16, 9))],
+          expand=[("selected", (0, 0, 0, 0)), ("!selected", (0, 0, 0, 0))],
+          background=[("selected", tab_selected), ("active", tab_hover), ("!selected", BG)],
+          foreground=[("selected", ACCENT), ("active", TEXT), ("!selected", MUTED)],
+          lightcolor=[("selected", tab_selected), ("active", tab_hover), ("!selected", BG)],
+          darkcolor=[("selected", tab_selected), ("active", tab_hover), ("!selected", BG)],
+          bordercolor=[("selected", tab_selected), ("active", tab_hover), ("!selected", BG)])
+    s.layout("TNotebook.Tab", [
+        ("Notebook.tab", {"sticky": "nswe", "children": [
+            ("Notebook.padding", {"sticky": "nswe", "children": [
+                ("Notebook.label", {"sticky": "nswe"}),
+            ]}),
+        ]}),
+    ])
+
+    s.layout("TCheckbutton", s.layout("Card.TCheckbutton"))
+
     s.configure("Treeview", background=CARD, fieldbackground=CARD, bordercolor=BORDER, rowheight=30)
     s.configure("Treeview.Heading", background=FIELD, font=FONT_BOLD, padding=6)
     s.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", "#ffffff")])

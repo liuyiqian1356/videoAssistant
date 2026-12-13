@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageOps
 from .dedup.settings_store import _path as video_settings_path
 from .project_store import write_json
 
-FIELDS = ('institution','signatory','signatory_role','investment_wan','actor_pay_percent','report_date','seal','signature')
+FIELDS = ('institution','signatory','signatory_role','investment_wan','actor_pay_percent','report_date','seal','signature','cost_template')
 DEFAULTS = dict.fromkeys(FIELDS, '')
 DEFAULTS['signatory_role'] = '法定代表人或总编辑'
 
@@ -36,6 +36,9 @@ def validate(values):
         except ValueError:raise ValueError('填报日期请使用 YYYY-MM-DD；留空自动使用当天')
     for key in ('seal','signature'):
         if data[key] and not Path(data[key]).is_file():raise ValueError('公章或签名文件已移动，请重新导入')
+    if data['cost_template']:
+        from .report_templates import load
+        load(data['cost_template'])
     return data
 
 
@@ -102,6 +105,9 @@ def _text(draw,text,xy,size,width,fill='#19283e'):
 
 def render_cost_report(target,title,count,seconds,profile=None):
     data=validate(profile or snapshot())
+    if data['cost_template']:
+        from .report_templates import render
+        return render(data['cost_template'],target,title,count,seconds,data)
     canvas=Image.new('RGB',(1472,2082),'white');d=ImageDraw.Draw(canvas)
     _text(d,'成本配置比例情况报告',(330,140),48,900)
     _text(d,'作品信息与填报资料',(130,270),26,1200,'#637087')

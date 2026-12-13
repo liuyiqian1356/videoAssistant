@@ -54,6 +54,7 @@ class VideoSettings:
     bitrate_mbps: float = 6.0
     encoder_preset: str = "medium"
     encoder_mode: str = "auto"
+    subtitle_device: str = "auto"
     subtitle_temporal: bool = True
     auto_quality: bool = True
     erase_subtitles: bool = False
@@ -64,8 +65,17 @@ class VideoSettings:
     long_video_min_tail_minutes: int = 2  # legacy 0 also resolves to the 2-minute default
 
     dedup_strategy: str = "fixed"
+    smart_retime: bool = False
+    retime_max_cut_seconds: float = 8.0
+    retime_whisper_model: str = "small"
 
     def validate(self) -> None:
+        if not isinstance(self.smart_retime,bool) or self.retime_whisper_model not in {'tiny','base','small','medium'}:
+            raise ValueError('智能重切开关或转写模型无效')
+        if isinstance(self.retime_max_cut_seconds,bool) or not isinstance(self.retime_max_cut_seconds,(int,float)) or not math.isfinite(self.retime_max_cut_seconds) or not 1<=self.retime_max_cut_seconds<=120:
+            raise ValueError('智能重切单视频裁剪上限须为1～120秒')
+        if self.subtitle_device not in {"auto", "cpu"}:
+            raise ValueError("字幕计算设备必须为自动或CPU")
         if self.dedup_strategy not in {"adaptive", "fixed"}:
             raise ValueError("去重策略必须为自适应分段或固定参数")
         values = (self.trim_head, self.trim_tail, self.speed, self.crop_percent,
@@ -221,11 +231,20 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
     destination = directory / filename if filename else output_path(directory, source.stem, mode)
     if destination.resolve() == source.resolve() or (destination.exists() and destination.samefile(source)):
         raise ValueError("输出文件与源视频相同，请另选输出目录。")
+    read_duration=remaining
+    retime=None
+    if settings.smart_retime:
+        from .. import smart_retime
+        proposal=smart_retime.prepare(source,directory,info,settings,should_stop,on_log)
+        if proposal['cuts']:
+            retime=proposal;remaining=retime['seconds']
     plan = cache_folder = None
     source_state = source.stat()
     if mode in (SMART, DEEP) and settings.dedup_strategy == 'adaptive':
         from . import adaptive
-        plan, cache_folder = adaptive.prepare(source, info, settings, mode, directory, should_stop, on_log)
+        planning_info=dict(info)
+        if retime:planning_info.update(video_duration=remaining+settings.trim_head+settings.trim_tail,retime=retime)
+        plan, cache_folder = adaptive.prepare(source, planning_info, settings, mode, directory, should_stop, on_log)
         filter_option = adaptive.filter_file_option(ffmpeg)
         result_path = cache_folder / 'result.json'
         if destination.is_file() and result_path.is_file():
@@ -257,17 +276,27 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
         except BaseException:
             staged.unlink(missing_ok=True);script_path.unlink(missing_ok=True)
             raise
-    command = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
-               "-y", *(["-ss", f"{settings.trim_head:.6f}"] if settings.trim_head else []), "-t", f"{remaining:.6f}",
-               "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?",
-               *( [filter_option, str(script_path)] if plan else ["-vf", ",".join(filters)] ), "-c:v", "libx264", *quality_args(max(settings.bitrate_mbps, info.get("bit_rate", 0) / 1_000_000), settings.encoder_preset),
-               "-pix_fmt", "yuv420p"]
+    audio=None
     if info["has_audio"]:
         audio = "asetpts=PTS-STARTPTS,aresample=48000:async=1000:first_pts=0"
         if settings.speed != 1:
             audio += f",atempo={settings.speed}"
         audio += (f",apad,atrim=end_sample={plan['clock']['audioSamples']},asetpts=N/SR/TB" if plan else f",apad,atrim=duration={expected:.9f},asetpts=N/SR/TB")
-        command += ["-af", audio, "-c:a", "aac", "-b:a", "192k"]
+    if retime:
+        try:script_path.write_text(smart_retime.graph(retime,filters,audio),encoding='utf-8')
+        except BaseException:
+            staged.unlink(missing_ok=True);script_path.unlink(missing_ok=True);raise
+        from .adaptive import filter_file_option
+        complex_option='-/filter_complex' if filter_file_option(ffmpeg).startswith('-/') else '-filter_complex_script'
+        filter_args=[complex_option,str(script_path),'-map','[retimeVideo]','-map','[retimeAudio]']
+    else:
+        filter_args=['-map','0:v:0','-map','0:a:0?',*( [filter_option,str(script_path)] if plan else ['-vf',','.join(filters)] )]
+    command = [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error",
+               "-y", *(["-ss", f"{settings.trim_head:.6f}"] if settings.trim_head else []), "-t", f"{read_duration:.6f}",
+               "-i", str(source), *filter_args, "-c:v", "libx264", *quality_args(max(settings.bitrate_mbps, info.get("bit_rate", 0) / 1_000_000), settings.encoder_preset),
+               "-pix_fmt", "yuv420p"]
+    if audio:
+        command += [*(['-af',audio] if not retime else []),'-c:a','aac','-b:a','192k']
     progress_path = staged.with_suffix(".progress")
     if on_progress:
         command += ["-progress", str(progress_path), "-stats_period", "0.25"]
@@ -358,6 +387,11 @@ def process_video(source: Path, directory: Path, mode: str, settings: VideoSetti
             write_json(receipt_path,receipt)
         if should_stop():raise ProcessingCancelled()
         os.replace(staged, destination)
+        if settings.smart_retime:
+            try:
+                from ..project_store import write_json
+                write_json(destination.with_suffix('.smart-retime.json'),proposal)
+            except OSError as error:on_log('智能重切计划报告保存失败，成片已保留：'+str(error))
         if plan:
             try:
                 os.replace(receipt_path,destination.with_suffix('.dedup-report.json'))

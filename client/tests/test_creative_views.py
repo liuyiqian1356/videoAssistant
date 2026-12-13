@@ -38,6 +38,22 @@ class CreativeViewsTests(unittest.TestCase):
                 self.assertFalse(report.running)
                 self.assertIn('简介.txt',[report.materials_tree.item(key,'text') for key in report.materials_tree.get_children()])
                 self.assertIn('检查完成',report.status.get())
+                from app.task_center import Registry
+                registry=Registry(Path(d)/'tasks.db')
+                with patch('app.ui.task_center_panel.task_center.default_registry',return_value=registry):
+                    shell.show('tasks')
+                from app.works import WorkRequest
+                task=registry.enqueue(WorkRequest(Path(d),Path(d)/'out','历史测试'))
+                tasks=shell._pages['tasks'];tasks.refresh();tasks.table.selection_set(task);tasks.detail()
+                self.assertEqual(tasks.table.item(task,'values')[0],'历史测试')
+                self.assertEqual(str(tasks.resume_btn.cget('state')),'normal')
+                shell.show('subtitles');subs=shell._pages['subtitles'];subs.add_cue();subs.tree.selection_set('0');subs.select()
+                subs.text.delete('1.0','end');subs.text.insert('1.0','校对字幕');subs.update_cue()
+                self.assertEqual(subs.cues[0].text,'校对字幕');subs.offset.set('.5');subs.shift();self.assertEqual(subs.cues[0].start,.5)
+                for key in ('rails','reorder','audio_separation'):
+                    shell.show(key)
+                    self.assertFalse(shell._pages[key].running)
                 shell.show('single');work=shell._pages['single'];self.assertFalse(work.proof_var.get())
+                self.assertFalse(work.rails_var.get());self.assertFalse(work.rail_transcript_var.get())
                 root.update_idletasks()
             finally:shell.shutdown();root.destroy()

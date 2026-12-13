@@ -77,6 +77,7 @@ def prepare(source,info,settings,mode,directory,stop,log,*,source_digest=None):
     source=Path(source);sha=source_digest or digest(source,stop,log)
     runtime=Path(executable('ffmpeg'));runtime_id=[str(runtime.resolve()),runtime.stat().st_size,runtime.stat().st_mtime_ns] if runtime.is_file() else [str(runtime)]
     identity=dict(version=VERSION,source=sha,mode=mode,settings=dataclasses.asdict(settings),runtime=runtime_id)
+    if info.get('retime'):identity['retimePlanHash']=info['retime']['planHash']
     key=hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
     folder=Path(directory)/'.dedup-cache'/key[:24];folder.mkdir(parents=True,exist_ok=True);path=folder/'plan.json'
     if path.is_file():
@@ -114,6 +115,7 @@ def prepare(source,info,settings,mode,directory,stop,log,*,source_digest=None):
         duration=duration,trimHead=settings.trim_head,speed=settings.speed,clock=clock(info,settings,duration),
         sampleAspectRatio=str(aspect),cropPercent=crop,panAmplitude=.24*strength,panPeriod=round(rng.uniform(23,37),6),phase=round(rng.uniform(0,math.tau),6),
         features=sampled,segments=segments)
+    if info.get('retime'):plan['sourceTimeMap']=info['retime']
     plan['planHash']=hashlib.sha256(json.dumps(plan,sort_keys=True).encode()).hexdigest()
     write_json(path,plan);log(f'自适应去重：冻结 {len(segments)} 段计划，取景裁边 {crop:.2f}%，统一 {plan["clock"]["fps"]} fps / 48 kHz 音画时钟')
     return plan,folder
@@ -151,6 +153,9 @@ def assess(source,output,plan,stop,log):
         log(f'去重结果校验：正在核对第 {index}/3 组源画面和成片')
         output_at=plan['clock']['seconds']*fraction
         source_at=plan['trimHead']+min(plan['duration']-.01,output_at*plan['speed'])
+        if plan.get('sourceTimeMap'):
+            from ..smart_retime import source_at as original_time
+            source_at=plan['trimHead']+original_time(plan['sourceTimeMap'],max(0,source_at-plan['trimHead']))
         try:
             a=frame(source,source_at,stop);b=frame(output,output_at,stop)
             a=cv2.cvtColor(a,cv2.COLOR_BGR2GRAY);b=cv2.cvtColor(b,cv2.COLOR_BGR2GRAY)

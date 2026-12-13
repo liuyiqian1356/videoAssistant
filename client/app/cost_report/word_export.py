@@ -54,6 +54,16 @@ def export_work_summary(out_path, title, episode_count, duration_seconds, templa
     profile = report_profile if report_profile is not None else report_settings.snapshot()
     if profile.get('_error'):raise ValueError(profile['_error'])
     profile = report_settings.validate(profile)
+    selected=template_path or profile.get('cost_template')
+    if selected and Path(selected).suffix.lower()=='.json':
+        import io
+        from ..report_templates import render_pages
+        from docx.shared import Inches
+        doc=Document()
+        for index,image in enumerate(render_pages(selected,title,episode_count,duration_seconds,profile)):
+            if index:doc.add_page_break()
+            stream=io.BytesIO();image.save(stream,format='PNG');stream.seek(0);doc.add_picture(stream,width=Inches(6.2))
+        Path(out_path).parent.mkdir(parents=True,exist_ok=True);doc.save(str(out_path));return Path(out_path)
     doc = Document(str(template_path)) if template_path else Document()
     heading = doc.add_heading("成本配置比例情况报告", level=1)
     heading.alignment = 1

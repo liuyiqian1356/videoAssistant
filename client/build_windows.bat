@@ -15,6 +15,7 @@ REM Use the current mapped path; activate.bat may contain a stale drive letter.
 set "PATH=%CD%\.venv-win\Scripts;%PATH%"
 python -m pip install --upgrade pip || goto :fail
 python -m pip install -r requirements.txt pyinstaller pywinauto || goto :fail
+python -X utf8 tools\prepare_ort_windows.py || goto :fail
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\prepare_ffmpeg.ps1 || goto :fail
 python -X utf8 tools\prepare_chromium.py || goto :fail
 

@@ -27,6 +27,7 @@ FIELDS = (
     ("encoder_preset", "编码速度 / 压缩效率"),
     ("fps", "输出帧率（0 保留原帧率）"),
     ("encoder_mode", "编码设备"),
+    ("subtitle_device", "字幕修复计算设备"),
 )
 
 
@@ -52,10 +53,12 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
     tabs=ttk.Notebook(frame)
     tabs.grid(row=1,column=0,sticky='nsew')
     quality=ttk.Frame(tabs,padding=16);picture=ttk.Frame(tabs,padding=16);output=ttk.Frame(tabs,padding=16)
-    for page,title in ((quality,'画质增强'),(picture,'裁剪与变速'),(output,'编码与字幕')):tabs.add(page,text=title)
+    retime=ttk.Frame(tabs,padding=16)
+    for page,title in ((quality,'画质增强'),(picture,'裁剪与变速'),(output,'编码与字幕'),(retime,'智能重切')):tabs.add(page,text=title)
     choices = {
         'dedup_strategy': {'adaptive':'自适应分段（试用）','fixed':'固定参数（兼容）'},
         'deinterlace': {'auto':'自动识别隔行画面','off':'关闭','on':'强制去梳齿'},
+        'subtitle_device': {'auto':'自动 · 可用GPU优先，失败回退CPU','cpu':'CPU · 兼容模式'},
         'encoder_mode': {'auto':'自动 · 硬件优先','cpu':'CPU · libx264'},
         'encoder_preset': {'fast':'快速','medium':'均衡（推荐）','slow':'精细（更慢）'},
     }
@@ -67,6 +70,17 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
         values=('保真（关闭增强）','轻度增强','噪点 / 压缩块较多','灰暗 / 色彩寡淡','运动边缘有梳齿'))
     selector.pack(side='left',padx=12,fill='x',expand=True)
     base=current or PRESETS[mode]
+    retime_var=tk.BooleanVar(master=window,value=base.smart_retime)
+    retime_max=tk.StringVar(master=window,value=str(base.retime_max_cut_seconds))
+    retime_model=tk.StringVar(master=window,value=base.retime_whisper_model)
+    retime_card=ttk.Frame(retime,style='Card.TFrame',padding=20);retime_card.pack(fill='x')
+    ttk.Checkbutton(retime_card,text='智能重切 · 保护对白，缩短已确认的静音停顿',variable=retime_var,style='Card.TCheckbutton').grid(row=0,column=0,columnspan=2,sticky='w')
+    ttk.Label(retime_card,text='默认关闭。先用本地Whisper建立台词时间轴，再与静音检测交叉确认；保留对白边界、片头片尾。\n单处最多裁1.5秒，累计不超过原片5%；台词覆盖不足40%时自动跳过。静音画面仍可能包含剧情动作，请预览成片。',style='Muted.TLabel',wraplength=690,justify='left').grid(row=1,column=0,columnspan=2,sticky='w',pady=(10,20))
+    ttk.Label(retime_card,text='每个视频最多裁剪（秒）',style='Card.TLabel').grid(row=2,column=0,sticky='w',padx=(0,12))
+    ttk.Entry(retime_card,textvariable=retime_max,width=12).grid(row=2,column=1,sticky='w')
+    ttk.Label(retime_card,text='本地转写模型',style='Card.TLabel').grid(row=3,column=0,sticky='w',pady=(16,0))
+    ttk.Combobox(retime_card,textvariable=retime_model,values=('tiny','base','small','medium'),state='readonly',width=12).grid(row=3,column=1,sticky='w',pady=(16,0))
+    ttk.Label(retime_card,text='首次使用未缓存模型时需要下载。重切与画质处理共用一次编码，同步裁剪画面与音轨；成片旁保存重切计划JSON。',style='Muted.TLabel',wraplength=690).grid(row=4,column=0,columnspan=2,sticky='w',pady=(20,0))
     auto_var=tk.BooleanVar(master=window,value=base.auto_quality)
     auto_card=ttk.Frame(quality,style='Card.TFrame',padding=16);auto_card.pack(fill='x',pady=(0,12))
     ttk.Checkbutton(auto_card,text='自动检测并优化画质',variable=auto_var,style='Card.TCheckbutton').pack(anchor='w')
@@ -102,8 +116,8 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
     ttk.Label(box,text='本版本在Mac和Windows均使用FFmpeg统一处理，未加载R50原生内核。自适应策略仅用于智能/深度去重；帧率填0保留原帧率。',style='Muted.TLabel',wraplength=650).grid(row=7,column=0,columnspan=2,sticky='w',pady=(14,0))
     row=columns(output)
     box=card(row,'编码输出',0)
-    fields(box,('bitrate_mbps','encoder_preset','encoder_mode','deinterlace'))
-    ttk.Label(box,text='自动模式优先硬件编码，不可用时回退CPU。成片视频码率最低4 Mbps。',style='Muted.TLabel',wraplength=310).grid(row=5,column=0,columnspan=2,sticky='w',pady=(14,0))
+    fields(box,('bitrate_mbps','encoder_preset','encoder_mode','deinterlace','subtitle_device'))
+    ttk.Label(box,text='自动模式优先硬件编码，不可用时回退CPU。成片视频码率最低4 Mbps。',style='Muted.TLabel',wraplength=310).grid(row=6,column=0,columnspan=2,sticky='w',pady=(14,0))
     box=card(row,'字幕处理',1)
     erase_var=tk.BooleanVar(master=window,value=base.erase_subtitles)
     temporal_var=tk.BooleanVar(master=window,value=base.subtitle_temporal)
@@ -119,6 +133,7 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
     ttk.Checkbutton(box,text='字幕时序稳定',variable=temporal_var,style='Card.TCheckbutton').grid(row=5,column=0,columnspan=2,sticky='w')
     ttk.Label(box,text='运动补偿以减少闪烁，切镜或字幕变化时自动重置；仅在字幕擦除时生效。',style='Muted.TLabel',wraplength=310).grid(row=6,column=0,columnspan=2,sticky='w',pady=(6,0))
     def fill(settings: VideoSettings):
+        retime_var.set(settings.smart_retime);retime_max.set(str(settings.retime_max_cut_seconds));retime_model.set(settings.retime_whisper_model)
         auto_var.set(settings.auto_quality)
         erase_var.set(settings.erase_subtitles)
         temporal_var.set(settings.subtitle_temporal)
@@ -149,6 +164,7 @@ def edit_video_settings(parent, mode: str, current: VideoSettings | None) -> Vid
         nonlocal result
         try:
             values = {"auto_quality": auto_var.get(), "erase_subtitles": erase_var.get(),
+                      "smart_retime":retime_var.get(),"retime_max_cut_seconds":float(retime_max.get()),"retime_whisper_model":retime_model.get(),
                       "subtitle_temporal": temporal_var.get(), "subtitle_top": float(top_var.get()), "subtitle_bottom": float(bottom_var.get())}
             for field, _ in FIELDS:
                 raw = variables[field].get()

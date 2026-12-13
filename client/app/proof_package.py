@@ -113,6 +113,12 @@ def build_proof(out,title=None,should_stop=lambda:False,log=lambda *_:None,progr
         for path in paths:add(path,'delivery')
     for directory in ('AI分镜工程图','工程图输出'):
         for path in (out/directory).glob('*.png'):add(path,'engineering_image')
+    from .rail_delivery import current_delivery_files
+    try:
+        rail_files,rail_issues=current_delivery_files(out)
+        for path in rail_files:add(path,'rail_delivery')
+        skipped.extend(dict(path='分轨长图',reason=reason) for reason in rail_issues)
+    except (OSError,ValueError,TypeError) as error:skipped.append(dict(path='分轨长图',reason='分轨清单不可读：'+str(error)))
     failures=[];report_profile={}
     state=out/'.delivery-state.json'
     if state.is_file():
