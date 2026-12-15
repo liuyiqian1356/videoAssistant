@@ -66,7 +66,7 @@ class VisionRetryTests(unittest.TestCase):
             base=Path(folder);source=base/'input';source.mkdir();video=source/'1.mp4';video.write_bytes(b'video')
             out=base/'output'/'新作品';out.mkdir(parents=True)
             journal=Journal(out/'.delivery-state.json',WorkRequest(source,out.parent,'新作品',generated_synopsis='简介'))
-            analysis=VideoAnalysis(video,3,[Scene(0,0,1.5),Scene(1,1.5,3)],[]);client=Client()
+            analysis=VideoAnalysis(video,4,[Scene(0,0,2),Scene(1,2,4)],[]);client=Client()
             def frame(_video,target,_at):Image.new('RGB',(32,18)).save(target)
             def capture(_url,target,*args,**kwargs):Image.new('RGB',(32,18)).save(target);return True
             with patch.object(workbench,'extract_frame',side_effect=frame),patch.object(workbench,'capture_png',side_effect=capture):

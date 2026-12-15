@@ -28,7 +28,7 @@ class LatencyTests(unittest.TestCase):
 
     def run_episode(self,folder,client,stop):
         video=folder/'video.mp4';video.write_bytes(b'fixture')
-        analysis=VideoAnalysis(video,12,[Scene(i,i,i+1) for i in range(12)],[])
+        analysis=VideoAnalysis(video,24,[Scene(i,i*2,(i+1)*2) for i in range(12)],[])
         def frame(_video,target,_at):Image.new('RGB',(16,24),'blue').save(target)
         with patch.object(workbench,'extract_frame',side_effect=frame),patch.object(workbench.ai_config,'settings',return_value={'vision_concurrency':1}),patch('app.storyboard.vision_analysis._wait_retry',return_value=True):
             return workbench.export_episode(folder/'project',1,video,analysis,client,lambda *_:None,stop,render=False)

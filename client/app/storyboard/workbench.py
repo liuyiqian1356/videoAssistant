@@ -70,7 +70,9 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
     # Existing shot boundaries identify saved prompts and asset bindings.
     if previous and previous.get('sourceFingerprint') == fingerprint and previous.get('layoutVersion') == 2:
         saved_spans = [(shot['startMs'], shot['endMs']) for shot in previous.get('shots', [])]
-        if (saved_spans and saved_spans[0][0] == 0 and saved_spans[-1][1] == round(duration * 1000)
+        detected_spans = [(round(start * 1000), round(end * 1000)) for start, end in spans]
+        if (saved_spans and saved_spans != detected_spans
+                and saved_spans[0][0] == 0 and saved_spans[-1][1] == round(duration * 1000)
                 and all(start < end for start, end in saved_spans)
                 and all(a[1] == b[0] for a, b in zip(saved_spans, saved_spans[1:]))):
             spans = [(start / 1000, end / 1000) for start, end in saved_spans]
