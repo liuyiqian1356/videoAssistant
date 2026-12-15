@@ -27,14 +27,14 @@ FIELDS = {
 
 
 def scene_spans(analysis):
-    """Cover the complete source timeline; merge sub-0.5s detector flicker."""
+    """Keep scene boundaries where possible, with at least two seconds per shot."""
     duration = analysis.duration
     if duration <= 0:
         raise ValueError("无有效视频时长")
     boundaries = [0.0]
     for scene in sorted(analysis.scenes, key=lambda row: row.start):
         value = float(scene.start)
-        if value-boundaries[-1] >= .5 and duration-value >= .5:
+        if value-boundaries[-1] >= 2 and duration-value >= 2:
             boundaries.append(value)
     boundaries.append(duration)
     return list(zip(boundaries, boundaries[1:]))
@@ -42,6 +42,18 @@ def scene_spans(analysis):
 
 _BROWSER_FAILURES = {}
 _VISION_LOCK=threading.Lock()
+
+
+def screen_text_for_span(scenes, start_ms, end_ms):
+    lines = []
+    for scene in scenes:
+        if round(scene.start * 1000) >= end_ms or round(scene.end * 1000) <= start_ms:
+            continue
+        text = scene.ocr_text.strip()
+        if text.startswith('<OCR failed:'):
+            continue
+        lines.extend(line.strip() for line in text.splitlines() if line.strip())
+    return list(dict.fromkeys(lines))
 
 
 def export_episode(root, number, video, analysis, client, log, should_stop, *, title="", previous=None, render=True):
@@ -55,6 +67,13 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
     duration = analysis.duration
     shots = []
     spans = scene_spans(analysis)
+    # Existing shot boundaries identify saved prompts and asset bindings.
+    if previous and previous.get('sourceFingerprint') == fingerprint and previous.get('layoutVersion') == 2:
+        saved_spans = [(shot['startMs'], shot['endMs']) for shot in previous.get('shots', [])]
+        if (saved_spans and saved_spans[0][0] == 0 and saved_spans[-1][1] == round(duration * 1000)
+                and all(start < end for start, end in saved_spans)
+                and all(a[1] == b[0] for a, b in zip(saved_spans, saved_spans[1:]))):
+            spans = [(start / 1000, end / 1000) for start, end in saved_spans]
     layout = hashlib.sha256(json.dumps(spans).encode()).hexdigest()[:12]
     for index, (start, end) in enumerate(spans, start=1):
         anchor = (start + end) / 2
@@ -79,24 +98,20 @@ def export_episode(root, number, video, analysis, client, log, should_stop, *, t
         if missing:
             with ThreadPoolExecutor(max_workers=2) as frame_pool:
                 list(frame_pool.map(extract_missing, missing))
-        evidence = " ".join(dict.fromkeys(
-            scene.ocr_text.strip() for scene in analysis.scenes
-            if scene.start < end and scene.end > start and scene.ocr_text.strip()
-            and not scene.ocr_text.startswith("<OCR failed:")
-        ))
+        screen_text = screen_text_for_span(analysis.scenes, round(start * 1000), round(end * 1000))
         transcript = " ".join(
             segment.text for segment in analysis.transcript if segment.start < end and segment.end > start
         )
         details = {key: "" for key in FIELDS}
         details["segment_title"] = f"第{number}集 · 镜头 {index:02d}"
-        details["dialogue"] = transcript or evidence
+        details["dialogue"] = transcript or ' '.join(screen_text)
         shots.append({
             "index": index, "anchorPercent": percent, "anchorMs": round(anchor * 1000),
             "startMs": round(start * 1000), "endMs": round(end * 1000),
             "previewPath": (cache / "preview.jpg").relative_to(root).as_posix(),
             "referencePaths": [(cache / f"{name}.jpg").relative_to(root).as_posix()
                                for name in frames if name != "preview"],
-            "analysis": details, "metrics": {},
+            "analysis": details, "screenText": screen_text, "metrics": {},
         })
 
     if previous and previous.get("sourceFingerprint") == fingerprint and previous.get("layoutVersion") == 2:

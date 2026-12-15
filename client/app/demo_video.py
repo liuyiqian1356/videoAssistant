@@ -70,7 +70,7 @@ def export_demo(out, title, videos, should_stop, log, progress, *, record_video=
     data['assets'] = stage_assets(out, root, episodes)
     data['scriptFiles'] = [dict(name=p.name, text=p.read_text(encoding='utf-8',errors='replace'))
                            for p in sorted(out.glob('AI分镜_*.md')) if p.is_file()]
-    data['clipOrigin'] = '原视频片段；提示词和分析由AI生成'
+    data['clipOrigin'] = '视频来自原片或处理成片。分镜提示词与画面分析由 AI 根据视频整理。资产按设定图、上传参考或分镜参考帧标注。'
     page = publish_workbench(out,root,data,videos,should_stop,log)
     if not record_video:
         return page
@@ -107,6 +107,7 @@ def prepare_episode(out,root,number,video,client,log,should_stop,*,title="",clip
     from .storyboard.pipeline import analyze_video
     saved = root / f'episode-{number:04d}.json'
     engineering = out / 'AI分镜工程图' / saved.name
+    cached = out / '.delivery-cache' / f'analysis-{number:04d}.json'
     candidates=sorted((p for p in (saved,engineering) if p.is_file()),key=lambda p:p.stat().st_mtime_ns,reverse=True)
     previous=None;origin=root
     for candidate in candidates:
@@ -129,8 +130,33 @@ def prepare_episode(out,root,number,video,client,log,should_stop,*,title="",clip
                         destination.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,destination)
         from .project_store import apply_edits
         apply_edits(episode,out)
+        if any('screenText' not in shot for shot in episode['shots']):
+            analysis = None
+            try:
+                if cached.stat().st_mtime >= video.stat().st_mtime:
+                    candidate = load_analysis(cached)
+                    if candidate.video_path.resolve() == video.resolve():
+                        analysis = candidate
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            if analysis is not None:
+                for shot in episode['shots']:
+                    shot.setdefault('screenText', workbench.screen_text_for_span(
+                        analysis.scenes, shot['startMs'], shot['endMs']))
+            else:
+                from .ocr_rename.engine import extract_text
+                from .project_store import media_path
+                for shot in episode['shots']:
+                    if 'screenText' in shot or not shot.get('previewPath'):
+                        continue
+                    if should_stop():
+                        raise ProcessingCancelled()
+                    try:
+                        text = extract_text(media_path(root, shot['previewPath']))
+                        shot['screenText'] = list(dict.fromkeys(line.strip() for line in text.splitlines() if line.strip()))
+                    except Exception as error:
+                        log('delivery', f'镜头 {shot["index"]} 的画面文字识别未完成 — {error}')
     else:
-        cached = out / '.delivery-cache' / f'analysis-{number:04d}.json'
         # Only reuse analysis belonging to this exact source.
         analysis = load_analysis(cached) if cached.is_file() else None
         if (analysis is None or analysis.video_path.resolve() != video.resolve()
@@ -206,12 +232,49 @@ def stage_assets(out, root, episodes):
 def publish_workbench(out, root, data, videos, should_stop, log):
     """Publish only portable relative media links; HTML survives an MP4 failure."""
     import copy, hashlib
-    from urllib.parse import quote
+    from urllib.parse import quote, unquote
     from .project_store import media_path, write_json
+    from .storyboard.clean_still import clean_still
     out,root=Path(out).resolve(),Path(root).resolve()
     public=copy.deepcopy(data)
     resources=out/'工作台素材';resources.mkdir(exist_ok=True)
     copied={}
+    cleaned = {}
+    ocr = None
+    reported_ocr_failure = False
+
+    def clean_reference(relative):
+        nonlocal ocr, reported_ocr_failure
+        if not relative:
+            return '', []
+        if should_stop():
+            raise ProcessingCancelled()
+        if relative not in cleaned:
+            cleaned[relative] = (relative, [])
+            try:
+                if ocr is None:
+                    from rapidocr import RapidOCR
+                    ocr = RapidOCR()
+                source = media_path(out, unquote(relative))
+                image, words = clean_still(source, ocr)
+                if image is not None:
+                    from io import BytesIO
+                    buffer = BytesIO()
+                    image.save(buffer, format='PNG')
+                    payload = buffer.getvalue()
+                    destination = resources / (hashlib.sha256(payload).hexdigest()[:24] + '-clean.png')
+                    if not destination.exists():
+                        with tempfile.TemporaryDirectory(dir=resources) as temporary:
+                            pending = Path(temporary) / destination.name
+                            pending.write_bytes(payload)
+                            pending.replace(destination)
+                    cleaned[relative] = (quote(destination.relative_to(out).as_posix()), words)
+            except Exception as error:
+                if not reported_ocr_failure:
+                    log('delivery', f'部分工作台参考图去字未完成，保留原图 — {error}')
+                    reported_ocr_failure = True
+        return cleaned[relative]
+
     def stage(relative):
         if not relative:return ''
         if relative not in copied:
@@ -255,17 +318,33 @@ def publish_workbench(out, root, data, videos, should_stop, log):
                     try:shot[field]=stage(shot[field])
                     except (ValueError,OSError) as error:
                         shot.pop(field,None);shot['mediaError']=str(error)
-            shot.pop('referencePaths',None)
+            references = []
+            for relative in shot.get('referencePaths', []):
+                try:
+                    references.append(stage(relative))
+                except (ValueError, OSError):
+                    references.append('')  # Keep the original frame positions.
+            shot['referencePaths'] = references
+            if shot.get('screenText'):
+                words = list(shot['screenText'])
+                if shot.get('previewPath'):
+                    shot['previewPath'], detected = clean_reference(shot['previewPath'])
+                    words.extend(detected)
+                for index, relative in enumerate(references):
+                    references[index], detected = clean_reference(relative)
+                    words.extend(detected)
+                shot['screenText'] = list(dict.fromkeys(words))
             for asset in shot.get('assetReferences',[]):
                 try:asset['imagePath']=stage(asset.get('imagePath'))
                 except (ValueError,OSError):asset.update(imagePath='',status='missing')
+            shot.pop('composition', None)
     template=(Path(__file__).parent/'assets/demo_workbench.html').read_text(encoding='utf-8')
     page=out/'制作工作台.html'
     staged=page.with_suffix('.html.writing')
     staged.write_text(template.replace('__PROJECT_JSON__',json.dumps(public,ensure_ascii=False).replace('<','\\u003c')),encoding='utf-8')
     staged.replace(page)
     write_json(resources/'project.json',public)
-    (out/'工作台使用说明.txt').write_text('打开“制作工作台.html”即可离线浏览。请保留同目录的“工作台素材”和各集视频，转发时一起发送整个作品目录。\n页面含资产库、剧本列表、逐集分镜提示词、流程图、成片预览和本集信息。\n点击“一键录屏”后，在浏览器授权框选择当前标签页／窗口。支持的浏览器可勾选标签页音频。录制会自动导览并下载 WebM。\n程序自动交付的“工程演示视频.mp4”无需手动录屏；它展示各模块和首／中／末集代表分镜，并非把整部剧播放一遍。\n原片／处理成片预览与AI分析、资产生成的来源分别标注，不代表原视频由本程序AI生成。\n',encoding='utf-8')
+    (out/'工作台使用说明.txt').write_text('打开“制作工作台.html”即可离线浏览。请保留同目录的“工作台素材”和各集视频，转发时一起发送整个作品目录。\n页面含资产库、剧本列表、逐集分镜提示词、流程图、成片预览和本集信息。\n点击“一键录屏”后，在浏览器授权框选择当前标签页／窗口。支持的浏览器可勾选标签页音频。录制会自动导览并下载 WebM。\n程序自动交付的“工程演示视频.mp4”无需手动录屏；它展示各模块和首／中／末集代表分镜，并非把整部剧播放一遍。\n在“本集信息”中展开“资料来源”，可查看视频与分镜资料的来源。\n',encoding='utf-8')
     log('delivery',f'HTML工作台已交付：{page.name}（{len(public["episodes"])} 集）')
     return page
 
@@ -284,6 +363,7 @@ def current_workbench_files(out,include_videos=True):
         for shot in episode.get('shots',[]):
             for key in ('previewPath','clipPath'):
                 if shot.get(key):paths.add(unquote(shot[key]))
+            paths.update(unquote(path) for path in shot.get('referencePaths', []) if path)
             for asset in shot.get('assetReferences',[]):
                 if asset.get('imagePath'):paths.add(unquote(asset['imagePath']))
     return [out/p for p in sorted(paths)]

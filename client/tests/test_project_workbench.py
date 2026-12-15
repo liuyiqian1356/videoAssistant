@@ -54,6 +54,11 @@ class ProjectTests(unittest.TestCase):
             self.assertTrue(regenerated['shots'][1]['promptEdited'])
             self.assertFalse(regenerated['shots'][0].get('promptEdited',False))
 
+    def test_dense_cuts_merge_without_leaving_a_short_tail(self):
+        analysis = VideoAnalysis(Path('v'), 5.5, [Scene(i, i/2, (i+1)/2) for i in range(11)], [])
+        self.assertEqual(scene_spans(analysis), [(0, 2), (2, 5.5)])
+        self.assertEqual(scene_spans(VideoAnalysis(Path('v'), 1.2, [], [])), [(0, 1.2)])
+
     def test_asset_reference_generation_verified_and_reused(self):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp);self.prepare(out)

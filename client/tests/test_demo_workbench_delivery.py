@@ -7,6 +7,38 @@ from app.demo_video import publish_workbench,build_tour,export_demo,export_workb
 from app.dedup.processor import ProcessingCancelled
 
 class DeliveryWorkbenchTests(unittest.TestCase):
+    def test_exported_still_removes_ocr_region_and_keeps_text_material(self):
+        from types import SimpleNamespace
+        from PIL import Image, ImageDraw
+        from app.demo_video import current_workbench_files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            root = out / 'cache'
+            data = self.fixture(root, 1)
+            shot = data['episodes'][0]['shots'][0]
+            shot.update(screenText=['画面字幕'], previewPath='preview.png', referencePaths=['preview.png'])
+            source = root / 'preview.png'
+            original = Image.new('RGB', (96, 64), '#193652')
+            ImageDraw.Draw(original).rectangle((30, 42, 65, 49), fill='white')
+            original.save(source)
+            video = out / '第1集.mp4'
+            video.touch()
+            result = SimpleNamespace(txts=['画面字幕'], boxes=[[(30, 42), (65, 42), (65, 49), (30, 49)]], scores=[.99])
+            with patch('rapidocr.RapidOCR', return_value=lambda _: result):
+                publish_workbench(out, root, data, [video], lambda:False, lambda *_:None)
+            manifest = json.loads((out/'工作台素材/project.json').read_text(encoding='utf-8'))
+            published = manifest['episodes'][0]['shots'][0]
+            self.assertEqual(published['screenText'], ['画面字幕'])
+            cleaned = out / unquote(published['previewPath'])
+            self.assertEqual(published['referencePaths'], [published['previewPath']])
+            self.assertIn(cleaned, current_workbench_files(out))
+            with Image.open(cleaned) as image:
+                self.assertNotEqual(image.getpixel((45, 45)), original.getpixel((45, 45)))
+                self.assertEqual(image.getpixel((0, 0)), original.getpixel((0, 0)))
+            with Image.open(source) as image:
+                self.assertEqual(image.tobytes(), original.tobytes())
+
     def fixture(self,root,n=4):
         root.mkdir(parents=True,exist_ok=True);(root/'preview.jpg').write_bytes(b'fixture picture')
         episodes=[dict(episode=i,sourcePath=f'第{i}集.mp4',sourceFile='/private/source',sourceFingerprint=f'hash{i}',layoutVersion=2,durationMs=2000,
